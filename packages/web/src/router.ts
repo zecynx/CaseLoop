@@ -8,6 +8,8 @@ import AppLayout from "./layouts/AppLayout.vue";
 import AuditPage from "./pages/admin/AuditPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
+import CaseDetailPage from "./pages/CaseDetailPage.vue";
+import CasesPage from "./pages/CasesPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
@@ -20,6 +22,16 @@ export const routes = [
     component: AppLayout,
     // Route records are static so AppLayout's nav computed can resolve them.
     children: [
+      {
+        path: "cases",
+        name: "cases",
+        component: CasesPage,
+      },
+      {
+        path: "cases/:id",
+        name: "case-detail",
+        component: CaseDetailPage,
+      },
       {
         path: "admin/members",
         name: "admin-members",

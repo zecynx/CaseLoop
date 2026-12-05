@@ -21,6 +21,11 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["tenant_admin", "member", "viewer"],
   },
   {
+    to: "/cases",
+    labelKey: "layout.nav.cases",
+    roles: ["tenant_admin", "member", "viewer"],
+  },
+  {
     to: "/admin/members",
     labelKey: "layout.nav.members",
     roles: ["tenant_admin"],
