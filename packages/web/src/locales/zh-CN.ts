@@ -1,5 +1,67 @@
 export default {
   layout: {
     appName: "SearchBadcase",
+    nav: {
+      title: "导航",
+      home: "概览",
+      members: "成员管理",
+      tokens: "访问令牌",
+      audit: "审计日志",
+    },
+    roles: {
+      tenant_admin: "租户管理员",
+      member: "成员",
+      viewer: "只读成员",
+    },
+    userMenu: "用户菜单",
+    logout: "退出登录",
+  },
+  page: {
+    setup: {
+      title: "初始化实例",
+      subtitle: "创建第一个租户管理员账号，完成 SearchBadcase 初始化。",
+      name: "姓名",
+      namePlaceholder: "你的姓名",
+      email: "邮箱",
+      emailPlaceholder: "you{'@'}example.com",
+      password: "密码",
+      passwordPlaceholder: "设置登录密码",
+      submit: "创建账号",
+      submitting: "正在创建…",
+      haveAccount: "已有账号？",
+      loginLink: "去登录",
+      errors: {
+        registration_closed: "实例已完成初始化，请直接登录。",
+        bootstrap_conflict: "实例已被其他请求初始化，请刷新后登录。",
+        email_taken: "该邮箱已被使用。",
+        invalid_params: "请检查填写的信息。",
+        generic: "初始化失败，请稍后重试。",
+      },
+    },
+    login: {
+      title: "登录",
+      subtitle: "使用管理员或成员账号登录 SearchBadcase。",
+      email: "邮箱",
+      emailPlaceholder: "you{'@'}example.com",
+      password: "密码",
+      passwordPlaceholder: "输入密码",
+      submit: "登录",
+      submitting: "正在登录…",
+      errors: {
+        invalid_credentials: "邮箱或密码不正确。",
+        invalid_params: "请填写邮箱和密码。",
+        generic: "登录失败，请稍后重试。",
+      },
+    },
+    home: {
+      title: "概览",
+      welcome: "欢迎回来，{name}。",
+      description: "从左侧导航访问可用功能；更多业务页面将在后续里程碑提供。",
+    },
+    "403": {
+      title: "无权访问",
+      description: "当前账号没有访问该页面的权限。",
+      backHome: "返回概览",
+    },
   },
 } as const;

@@ -1,23 +1,30 @@
-import { h } from "vue";
 import {
   createRouter,
   createWebHistory,
   type RouteLocationNormalized,
   type RouteLocationRaw,
 } from "vue-router";
+import AppLayout from "./layouts/AppLayout.vue";
+import ForbiddenPage from "./pages/ForbiddenPage.vue";
+import LoginPage from "./pages/LoginPage.vue";
+import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
 
-// Task 10 replaces these placeholders with the real setup, login and shell pages.
-const PlaceholderPage = () => h("div");
-
 export const routes = [
-  { path: "/", name: "home", component: PlaceholderPage },
-  { path: "/login", name: "login", component: PlaceholderPage },
-  { path: "/setup", name: "setup", component: PlaceholderPage },
-  { path: "/403", name: "forbidden", component: PlaceholderPage },
+  {
+    path: "/",
+    name: "home",
+    component: AppLayout,
+    // Authenticated pages render inside the shell. Task 11 mounts the admin
+    // pages here (members, tokens, audit).
+    children: [],
+  },
+  { path: "/login", name: "login", component: LoginPage },
+  { path: "/setup", name: "setup", component: SetupPage },
+  { path: "/403", name: "forbidden", component: ForbiddenPage },
 ];
 
-const PUBLIC_PATHS = new Set(["/", "/login", "/setup"]);
+const PUBLIC_PATHS = new Set(["/login", "/setup"]);
 
 export async function requireAuthGuard(
   to: RouteLocationNormalized,
