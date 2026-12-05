@@ -16,10 +16,18 @@ export type Permission =
   | { kind: "public" }
   | { kind: "role"; roles: MembershipRole[]; sessionOnly?: boolean };
 
+/** Environment bindings an action may need beyond DB/KV. */
+export interface ActionEnvironment {
+  CREDENTIAL_KEY?: string;
+}
+
 export interface ActionContext {
   db: DrizzleDb;
   kv: KVNamespace;
+  env: ActionEnvironment;
   actor: Actor;
+  /** Outbound fetch, injectable so connector tests never hit the network. */
+  fetchFn: typeof fetch;
 }
 
 export interface ActionDef<I = unknown, O = unknown> {

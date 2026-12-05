@@ -12,6 +12,13 @@ import {
   transitionCaseAction,
 } from "./case";
 import {
+  createConnectorAction,
+  deleteConnectorAction,
+  listConnectorsAction,
+  testConnectorAction,
+  updateConnectorAction,
+} from "./connector";
+import {
   disableMemberAction,
   inviteMemberAction,
   listMembersAction,
@@ -38,6 +45,11 @@ registerAction(transitionCaseAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
+registerAction(createConnectorAction);
+registerAction(listConnectorsAction);
+registerAction(updateConnectorAction);
+registerAction(deleteConnectorAction);
+registerAction(testConnectorAction);
 
 export * from "./types";
 export * from "./registry";

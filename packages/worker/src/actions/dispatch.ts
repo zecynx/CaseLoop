@@ -1,9 +1,16 @@
 import type { DrizzleDb } from "../db/client";
 import { writeAuditLog } from "../audit/log";
 import { getAction } from "./registry";
-import { ActionError, type Actor, type ActionContext } from "./types";
+import {
+  ActionError,
+  type ActionContext,
+  type ActionEnvironment,
+  type Actor,
+} from "./types";
 
-const SENSITIVE_KEY = /password|token|secret/i;
+// `authConfig` holds a raw connector credential (auth_config in the schema),
+// so the whole object is redacted from audit detail.
+const SENSITIVE_KEY = /password|token|secret|auth_?config/i;
 
 /** Recursively replace credential-looking values with "[redacted]". */
 export function redact(value: unknown): unknown {
@@ -26,8 +33,15 @@ export function redact(value: unknown): unknown {
  *
  * Order is fixed: resolve → validate → authorize → handle → audit.
  */
+export interface ActionDeps {
+  db: DrizzleDb;
+  kv: KVNamespace;
+  env?: ActionEnvironment;
+  fetchFn?: typeof fetch;
+}
+
 export async function dispatchAction(
-  base: { db: DrizzleDb; kv: KVNamespace },
+  base: ActionDeps,
   actor: Actor,
   name: string,
   rawInput: unknown,
@@ -56,7 +70,13 @@ export async function dispatchAction(
     }
   }
 
-  const ctx: ActionContext = { db: base.db, kv: base.kv, actor };
+  const ctx: ActionContext = {
+    db: base.db,
+    kv: base.kv,
+    env: base.env ?? {},
+    fetchFn: base.fetchFn ?? fetch,
+    actor,
+  };
   const output = await action.handler(ctx, parsed.data);
 
   await writeAuditLog(base.db, {
