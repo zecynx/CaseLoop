@@ -247,21 +247,25 @@ export const rejectAttributionAction = defineAction<
       throw new ActionError(409, "invalid_state");
     }
 
-    try {
-      assertTransition(row.status, "triaged");
-    } catch (error) {
-      invalidTransition(error);
+    // Only the pinned (confirmed) attribution drives the case back to triaged.
+    // Rejecting a competing proposal leaves the case status untouched, and an
+    // already-triaged case is a valid no-op transition.
+    const isPinned = row.currentAttributionId === attribution.id;
+    if (isPinned && row.status !== "triaged") {
+      try {
+        assertTransition(row.status, "triaged");
+      } catch (error) {
+        invalidTransition(error);
+      }
     }
 
     const now = new Date();
     // A rejected attribution is no longer the case's current answer.
-    const currentAttributionId =
-      row.currentAttributionId === attribution.id
-        ? null
-        : row.currentAttributionId;
+    const currentAttributionId = isPinned ? null : row.currentAttributionId;
+    const status: CaseStatus = isPinned ? "triaged" : row.status;
     const updatedCase = {
       ...row,
-      status: "triaged" as const,
+      status,
       currentAttributionId,
       updatedAt: now,
     };
@@ -273,7 +277,7 @@ export const rejectAttributionAction = defineAction<
         .where(eq(attributions.id, attribution.id)),
       ctx.db
         .update(cases)
-        .set({ status: "triaged", currentAttributionId, updatedAt: now })
+        .set({ status, currentAttributionId, updatedAt: now })
         .where(eq(cases.id, row.id)),
       ctx.db.insert(caseEvents).values({
         id: crypto.randomUUID(),
@@ -281,7 +285,7 @@ export const rejectAttributionAction = defineAction<
         ...eventActor(ctx.actor),
         kind: "attribution",
         fromStatus: row.status,
-        toStatus: "triaged",
+        toStatus: status,
         payload: JSON.stringify({
           attributionId: attribution.id,
           action: "rejected",

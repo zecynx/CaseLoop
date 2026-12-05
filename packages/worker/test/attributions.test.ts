@@ -167,6 +167,7 @@ describe("attribution actions", () => {
     expect(rejected).toMatchObject({
       id: created.id,
       status: "triaged",
+      currentAttributionId: null,
     });
 
     const [stored] = await db
@@ -177,6 +178,8 @@ describe("attribution actions", () => {
 
     const detail = await getCase(actor, created.id);
     expect(detail.status).toBe("triaged");
+    expect(detail.currentAttributionId).toBeNull();
+    expect(detail.currentAttribution).toBeUndefined();
     const rejection = detail.events?.find(
       (event) =>
         event.kind === "attribution" &&
@@ -184,6 +187,104 @@ describe("attribution actions", () => {
     );
     expect(rejection?.payload).toMatchObject({
       reason: "排序模型已回滚，归因不成立",
+    });
+  });
+
+  it("reject on a triaged case without confirming is a valid no-op transition", async () => {
+    const actor = makeActor(actorTenant);
+    const created = await createCase(actor, { query: "triage disagreement" });
+    await transition(actor, created.id, "triaged");
+
+    const submitted = await submitAttribution(actor, {
+      caseId: created.id,
+      category: "同义词",
+      hypothesis: "同义词扩展缺失",
+    });
+
+    const rejected = await rejectAttribution(
+      actor,
+      created.id,
+      submitted.id,
+      "不是同义词问题",
+    );
+    expect(rejected).toMatchObject({
+      id: created.id,
+      status: "triaged",
+      currentAttributionId: null,
+    });
+
+    const [stored] = await db
+      .select()
+      .from(attributions)
+      .where(eq(attributions.id, submitted.id));
+    expect(stored.status).toBe("rejected");
+
+    const detail = await getCase(actor, created.id);
+    expect(detail.status).toBe("triaged");
+    expect(detail.currentAttributionId).toBeNull();
+    expect(detail.currentAttribution).toBeUndefined();
+    const rejection = detail.events?.find(
+      (event) =>
+        event.kind === "attribution" &&
+        (event.payload as { action?: string }).action === "rejected",
+    );
+    expect(rejection).toMatchObject({
+      fromStatus: "triaged",
+      toStatus: "triaged",
+    });
+    expect(rejection?.payload).toMatchObject({ reason: "不是同义词问题" });
+  });
+
+  it("rejecting a non-pinned proposal leaves the attributed case untouched", async () => {
+    const actor = makeActor(actorTenant);
+    const created = await createCase(actor, { query: "competing proposals" });
+    await transition(actor, created.id, "triaged");
+
+    const pinned = await submitAttribution(actor, {
+      caseId: created.id,
+      category: "召回",
+      hypothesis: "召回候选集缺失",
+    });
+    const competing = await submitAttribution(actor, {
+      caseId: created.id,
+      category: "排序",
+      hypothesis: "排序权重漂移",
+    });
+    await confirmAttribution(actor, created.id, pinned.id);
+
+    const rejected = await rejectAttribution(
+      actor,
+      created.id,
+      competing.id,
+      "竞争性假设不成立",
+    );
+    expect(rejected).toMatchObject({
+      id: created.id,
+      status: "attributed",
+      currentAttributionId: pinned.id,
+    });
+
+    const [stored] = await db
+      .select()
+      .from(attributions)
+      .where(eq(attributions.id, competing.id));
+    expect(stored.status).toBe("rejected");
+
+    const detail = await getCase(actor, created.id);
+    expect(detail.status).toBe("attributed");
+    expect(detail.currentAttributionId).toBe(pinned.id);
+    expect(detail.currentAttribution).toMatchObject({
+      id: pinned.id,
+      status: "confirmed",
+    });
+    const rejection = detail.events?.find(
+      (event) =>
+        event.kind === "attribution" &&
+        (event.payload as { action?: string }).action === "rejected",
+    );
+    expect(rejection).toMatchObject({
+      fromStatus: "attributed",
+      toStatus: "attributed",
     });
   });
 
