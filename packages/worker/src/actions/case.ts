@@ -1,0 +1,357 @@
+import { and, asc, desc, eq, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
+import type { DrizzleDb } from "../db/client";
+import {
+  attributions,
+  caseEvents,
+  cases,
+  type CaseSeverity,
+  type CaseSource,
+  type CaseStatus,
+} from "../db/schema";
+import {
+  assertTransition,
+  InvalidTransition,
+  serializeCase,
+  type CaseDto,
+} from "../domain/case-machine";
+import { ActionError, defineAction, type Actor, type Permission } from "./types";
+
+export const CASE_PAGE_SIZE = 50;
+
+// The zod tuples stay structurally tied to the schema unions at compile time.
+const CASE_STATUSES = [
+  "new",
+  "triaged",
+  "attributed",
+  "fixing",
+  "pending_regression",
+  "closed",
+  "reopened",
+] as const satisfies readonly CaseStatus[];
+
+const CASE_SOURCES = [
+  "manual",
+  "webhook",
+  "patrol",
+] as const satisfies readonly CaseSource[];
+
+const CASE_SEVERITIES = [
+  "low",
+  "medium",
+  "high",
+  "critical",
+] as const satisfies readonly CaseSeverity[];
+
+const caseReadPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "member", "viewer"],
+};
+
+const caseWritePermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "member"],
+};
+
+const createInput = z.object({
+  query: z.string().trim().min(1).max(500),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  severity: z.enum(CASE_SEVERITIES).optional(),
+  source: z.enum(CASE_SOURCES).default("manual"),
+});
+
+const listInput = z.object({
+  status: z.enum(CASE_STATUSES).optional(),
+  source: z.enum(CASE_SOURCES).optional(),
+  severity: z.enum(CASE_SEVERITIES).optional(),
+  // `<unix-seconds>:<row-id>` — the id breaks ties within the same second.
+  cursor: z
+    .string()
+    .regex(/^\d{1,10}:.+$/)
+    .optional(),
+});
+
+const getInput = z.object({
+  id: z.string().min(1),
+});
+
+const transitionInput = z.object({
+  id: z.string().min(1),
+  to: z.enum(CASE_STATUSES),
+});
+
+export interface CaseListOutput {
+  rows: CaseDto[];
+  nextCursor?: string;
+}
+
+function eventActor(actor: Actor): {
+  actorType: Actor["type"];
+  actorId: string | null;
+} {
+  return { actorType: actor.type, actorId: actor.userId };
+}
+
+function cursorCondition(cursor: string): SQL | undefined {
+  const separator = cursor.indexOf(":");
+  const createdAt = new Date(Number(cursor.slice(0, separator)) * 1_000);
+  const id = cursor.slice(separator + 1);
+  return or(
+    lt(cases.createdAt, createdAt),
+    and(eq(cases.createdAt, createdAt), lt(cases.id, id)),
+  );
+}
+
+/** Tenant-scoped lookup; a foreign id and a missing id are both 404. */
+async function findCase(
+  db: DrizzleDb,
+  tenantId: string,
+  id: string,
+) {
+  const [row] = await db
+    .select()
+    .from(cases)
+    .where(and(eq(cases.id, id), eq(cases.tenantId, tenantId)))
+    .limit(1);
+  return row;
+}
+
+/** Dedupe target: same tenant, exact query, and not closed (reopened counts). */
+async function findOpenCase(db: DrizzleDb, tenantId: string, query: string) {
+  const [row] = await db
+    .select()
+    .from(cases)
+    .where(
+      and(
+        eq(cases.tenantId, tenantId),
+        eq(cases.query, query),
+        ne(cases.status, "closed"),
+      ),
+    )
+    .orderBy(asc(cases.createdAt), asc(cases.id))
+    .limit(1);
+  return row;
+}
+
+export const createCaseAction = defineAction<
+  z.infer<typeof createInput>,
+  CaseDto
+>({
+  name: "case.create",
+  description: "Create a search bad case in the current tenant.",
+  input: createInput,
+  permission: caseWritePermission,
+  trustDefault: "auto",
+  audit: {
+    entity: "case",
+    entityId: (out) => out.id,
+  },
+  handler: async (ctx, input) => {
+    const actor = ctx.actor;
+    const id = crypto.randomUUID();
+
+    // Dedupe is decided inside the write, so two concurrent creates cannot
+    // both observe "no open case" and insert duplicates. A reopened case is
+    // still open and therefore a valid dedupe target.
+    const result = await ctx.db.run(sql`
+      INSERT INTO cases (id, tenant_id, query, title, description, source, severity)
+      SELECT ${id}, ${actor.tenantId}, ${input.query}, ${input.title ?? null},
+             ${input.description ?? null}, ${input.source},
+             ${input.severity ?? "medium"}
+      WHERE NOT EXISTS (
+        SELECT 1 FROM cases
+        WHERE tenant_id = ${actor.tenantId}
+          AND query = ${input.query}
+          AND status <> 'closed'
+      )
+    `);
+
+    if (result.meta.changes > 0) {
+      const row = await findCase(ctx.db, actor.tenantId, id);
+      if (row === undefined) {
+        throw new ActionError(500, "internal_server_error");
+      }
+      return serializeCase(row);
+    }
+
+    const existing = await findOpenCase(ctx.db, actor.tenantId, input.query);
+    if (existing === undefined) {
+      // The matching open case closed between the conditional insert and this
+      // read; the caller's case is genuinely new.
+      const now = new Date();
+      await ctx.db.insert(cases).values({
+        id,
+        tenantId: actor.tenantId,
+        query: input.query,
+        title: input.title,
+        description: input.description,
+        source: input.source,
+        severity: input.severity,
+        status: "new",
+        createdAt: now,
+        updatedAt: now,
+      });
+      const row = await findCase(ctx.db, actor.tenantId, id);
+      if (row === undefined) {
+        throw new ActionError(500, "internal_server_error");
+      }
+      return serializeCase(row);
+    }
+
+    const now = new Date();
+    await ctx.db.batch([
+      ctx.db.insert(caseEvents).values({
+        id: crypto.randomUUID(),
+        caseId: existing.id,
+        ...eventActor(actor),
+        kind: "evidence",
+        payload: JSON.stringify({ deduped: true, query: input.query }),
+        createdAt: now,
+      }),
+      ctx.db
+        .update(cases)
+        .set({ updatedAt: now })
+        .where(eq(cases.id, existing.id)),
+    ]);
+
+    return {
+      ...serializeCase({ ...existing, updatedAt: now }),
+      deduped: true,
+    };
+  },
+});
+
+export const listCasesAction = defineAction<
+  z.infer<typeof listInput>,
+  CaseListOutput
+>({
+  name: "case.list",
+  description: "List search bad cases in the current tenant.",
+  input: listInput,
+  permission: caseReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "case" },
+  handler: async (ctx, input) => {
+    const conditions: SQL[] = [eq(cases.tenantId, ctx.actor.tenantId)];
+    if (input.status !== undefined) {
+      conditions.push(eq(cases.status, input.status));
+    }
+    if (input.source !== undefined) {
+      conditions.push(eq(cases.source, input.source));
+    }
+    if (input.severity !== undefined) {
+      conditions.push(eq(cases.severity, input.severity));
+    }
+    if (input.cursor !== undefined) {
+      const condition = cursorCondition(input.cursor);
+      if (condition !== undefined) {
+        conditions.push(condition);
+      }
+    }
+
+    // One extra row tells us whether another page exists without a COUNT.
+    const rows = await ctx.db
+      .select()
+      .from(cases)
+      .where(and(...conditions))
+      .orderBy(desc(cases.createdAt), desc(cases.id))
+      .limit(CASE_PAGE_SIZE + 1);
+
+    const page = rows.slice(0, CASE_PAGE_SIZE);
+    const last = page[page.length - 1];
+
+    return {
+      rows: page.map((row) => serializeCase(row)),
+      ...(rows.length > CASE_PAGE_SIZE && last !== undefined
+        ? {
+            nextCursor: `${Math.floor(last.createdAt.getTime() / 1_000)}:${last.id}`,
+          }
+        : {}),
+    };
+  },
+});
+
+export const getCaseAction = defineAction<z.infer<typeof getInput>, CaseDto>({
+  name: "case.get",
+  description: "Get one case with its timeline and current attribution.",
+  input: getInput,
+  permission: caseReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "case", entityId: (out) => out.id },
+  handler: async (ctx, input) => {
+    const row = await findCase(ctx.db, ctx.actor.tenantId, input.id);
+    if (row === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    // rowid breaks same-second ties in insertion order.
+    const events = await ctx.db
+      .select()
+      .from(caseEvents)
+      .where(eq(caseEvents.caseId, row.id))
+      .orderBy(asc(caseEvents.createdAt), sql`rowid asc`);
+
+    let attribution: typeof attributions.$inferSelect | undefined;
+    if (row.currentAttributionId !== null) {
+      [attribution] = await ctx.db
+        .select()
+        .from(attributions)
+        .where(
+          and(
+            eq(attributions.id, row.currentAttributionId),
+            eq(attributions.caseId, row.id),
+          ),
+        )
+        .limit(1);
+    }
+
+    return serializeCase(row, events, attribution);
+  },
+});
+
+export const transitionCaseAction = defineAction<
+  z.infer<typeof transitionInput>,
+  CaseDto
+>({
+  name: "case.transition",
+  description: "Move a case to another status via the state machine.",
+  input: transitionInput,
+  permission: caseWritePermission,
+  trustDefault: "auto",
+  audit: { entity: "case", entityId: (out) => out.id },
+  handler: async (ctx, input) => {
+    const row = await findCase(ctx.db, ctx.actor.tenantId, input.id);
+    if (row === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    try {
+      assertTransition(row.status, input.to);
+    } catch (error) {
+      if (error instanceof InvalidTransition) {
+        throw new ActionError(409, "invalid_transition");
+      }
+      throw error;
+    }
+
+    const now = new Date();
+    await ctx.db.batch([
+      ctx.db
+        .update(cases)
+        .set({ status: input.to, updatedAt: now })
+        .where(eq(cases.id, row.id)),
+      ctx.db.insert(caseEvents).values({
+        id: crypto.randomUUID(),
+        caseId: row.id,
+        ...eventActor(ctx.actor),
+        kind: "transition",
+        fromStatus: row.status,
+        toStatus: input.to,
+        createdAt: now,
+      }),
+    ]);
+
+    return serializeCase({ ...row, status: input.to, updatedAt: now });
+  },
+});
