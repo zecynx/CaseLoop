@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -65,6 +66,7 @@ export const apiTokens = sqliteTable("api_tokens", {
   tenantId: text("tenant_id").notNull(),
   userId: text("user_id").notNull(),
   name: text("name").notNull(),
+  scopes: text("scopes"), // JSON 数组，nullable（null = ["*"]）
   prefix: text("prefix").notNull(),
   tokenHash: text("token_hash").notNull().unique(),
   createdAt: createdAt(),
@@ -227,3 +229,15 @@ export const searchConnectors = sqliteTable("search_connectors", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+export const trustPolicies = sqliteTable(
+  "trust_policies",
+  {
+    tenantId: text("tenant_id").notNull(),
+    action: text("action").notNull(),
+    trust: text("trust", { enum: ["auto", "confirm"] }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.action] })],
+);
