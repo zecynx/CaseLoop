@@ -1,6 +1,11 @@
 // Domain actions register themselves here as they land (token.* in Task 7,
 // member.* in Task 8). The command layer itself stays domain-agnostic.
 import {
+  confirmAttributionAction,
+  rejectAttributionAction,
+  submitAttributionAction,
+} from "./attribution";
+import {
   createCaseAction,
   getCaseAction,
   listCasesAction,
@@ -30,6 +35,9 @@ registerAction(createCaseAction);
 registerAction(listCasesAction);
 registerAction(getCaseAction);
 registerAction(transitionCaseAction);
+registerAction(submitAttributionAction);
+registerAction(confirmAttributionAction);
+registerAction(rejectAttributionAction);
 
 export * from "./types";
 export * from "./registry";

@@ -106,7 +106,7 @@ function serializeEvent(row: typeof caseEvents.$inferSelect): CaseEventDto {
   };
 }
 
-function serializeAttribution(
+export function serializeAttribution(
   row: typeof attributions.$inferSelect,
 ): AttributionDto {
   return {

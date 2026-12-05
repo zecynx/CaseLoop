@@ -86,7 +86,7 @@ export interface CaseListOutput {
   nextCursor?: string;
 }
 
-function eventActor(actor: Actor): {
+export function eventActor(actor: Actor): {
   actorType: Actor["type"];
   actorId: string | null;
 } {
@@ -104,7 +104,7 @@ function cursorCondition(cursor: string): SQL | undefined {
 }
 
 /** Tenant-scoped lookup; a foreign id and a missing id are both 404. */
-async function findCase(
+export async function findCase(
   db: DrizzleDb,
   tenantId: string,
   id: string,
