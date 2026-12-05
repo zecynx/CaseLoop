@@ -6,6 +6,7 @@ import {
 } from "vue-router";
 import AppLayout from "./layouts/AppLayout.vue";
 import AuditPage from "./pages/admin/AuditPage.vue";
+import ConnectorsPage from "./pages/admin/ConnectorsPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
 import CaseDetailPage from "./pages/CaseDetailPage.vue";
@@ -31,6 +32,11 @@ export const routes = [
         path: "cases/:id",
         name: "case-detail",
         component: CaseDetailPage,
+      },
+      {
+        path: "admin/connectors",
+        name: "admin-connectors",
+        component: ConnectorsPage,
       },
       {
         path: "admin/members",
