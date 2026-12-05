@@ -9,6 +9,7 @@ import AuditPage from "./pages/admin/AuditPage.vue";
 import ConnectorsPage from "./pages/admin/ConnectorsPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
+import TrustPage from "./pages/admin/TrustPage.vue";
 import CaseDetailPage from "./pages/CaseDetailPage.vue";
 import CasesPage from "./pages/CasesPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
@@ -53,6 +54,11 @@ export const routes = [
         path: "admin/tokens",
         name: "admin-tokens",
         component: TokensPage,
+      },
+      {
+        path: "admin/trust",
+        name: "admin-trust",
+        component: TrustPage,
       },
       {
         path: "admin/audit",

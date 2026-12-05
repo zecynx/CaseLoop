@@ -9,6 +9,7 @@ export default {
       connectors: "连接器",
       members: "成员管理",
       tokens: "访问令牌",
+      trust: "信任策略",
       audit: "审计日志",
     },
     roles: {
@@ -462,9 +463,11 @@ export default {
       copied: "已复制",
       close: "关闭",
       confirmRevoke: "确定要撤销令牌 {name} 吗？使用该令牌的调用将立即失败。",
+      allScopes: "全部权限",
       columns: {
         name: "名称",
         prefix: "前缀",
+        scopes: "权限范围",
         status: "状态",
         createdAt: "创建时间",
         lastUsedAt: "最近使用",
@@ -473,6 +476,10 @@ export default {
       form: {
         name: "令牌名称",
         namePlaceholder: "例如：本地 CLI",
+        scopes: "权限范围",
+        scopesPlaceholder: "例如：case.*, token.list",
+        scopesHint:
+          "多个范围用逗号分隔，支持 *、命名空间前缀（如 case.*）或精确动作名；留空表示全部权限。",
       },
       status: {
         active: "有效",
@@ -482,8 +489,42 @@ export default {
         forbidden: "没有权限执行该操作。",
         token_limit: "访问令牌数量已达上限。",
         not_found: "令牌不存在或已被撤销。",
-        invalid_params: "请检查填写的信息。",
+        invalid_params: "请检查填写的信息（权限范围格式可能无效）。",
         session_required: "请使用登录会话管理访问令牌。",
+        trust_requires_human: "该操作需要人工确认，当前凭据无法自动执行。",
+        token_scope_denied: "当前访问令牌没有执行该操作的权限。",
+        generic: "操作失败，请稍后重试。",
+      },
+    },
+    trust: {
+      title: "信任策略",
+      subtitle:
+        "查看每个动作的默认与当前有效信任级别；confirm 表示令牌调用需要人工确认。",
+      reload: "刷新",
+      loading: "正在加载…",
+      empty: "没有可配置的动作。",
+      readOnlyHint: "只有租户管理员可以修改信任策略，当前为只读视图。",
+      setFor: "修改 {action} 的信任级别",
+      columns: {
+        action: "动作",
+        trustDefault: "默认信任",
+        trust: "当前有效值",
+        overridden: "覆盖状态",
+        actions: "设置",
+      },
+      levels: {
+        auto: "自动执行",
+        confirm: "人工确认",
+      },
+      overridden: {
+        yes: "已覆盖",
+        no: "默认",
+      },
+      errors: {
+        forbidden: "没有权限修改信任策略。",
+        invalid_params: "请选择有效的动作与信任级别。",
+        trust_requires_human: "该操作需要人工确认，当前凭据无法自动执行。",
+        token_scope_denied: "当前访问令牌没有执行该操作的权限。",
         generic: "操作失败，请稍后重试。",
       },
     },

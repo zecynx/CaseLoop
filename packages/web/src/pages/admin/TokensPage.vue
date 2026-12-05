@@ -12,6 +12,8 @@ interface TokenSummary {
   id: string;
   name: string;
   prefix: string;
+  /** ["*"] means full access (the worker echoes it for legacy NULL scopes). */
+  scopes: string[];
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -38,6 +40,7 @@ const loading = ref(false);
 const errorKey = ref<string | null>(null);
 
 const name = ref("");
+const scopesInput = ref("");
 const creating = ref(false);
 const createErrorKey = ref<string | null>(null);
 
@@ -51,16 +54,36 @@ const KNOWN_ERRORS = new Set([
   "not_found",
   "invalid_params",
   "session_required",
+  "trust_requires_human",
+  "token_scope_denied",
 ]);
 
 const columns = computed(() => [
   { key: "name", label: t("page.tokens.columns.name") },
   { key: "prefix", label: t("page.tokens.columns.prefix") },
+  { key: "scopes", label: t("page.tokens.columns.scopes") },
   { key: "status", label: t("page.tokens.columns.status") },
   { key: "createdAt", label: t("page.tokens.columns.createdAt") },
   { key: "lastUsedAt", label: t("page.tokens.columns.lastUsedAt") },
   { key: "actions", label: t("page.tokens.columns.actions") },
 ]);
+
+/** Comma-separated input; empty means full access (omit the scopes field). */
+function parseScopes(): string[] | undefined {
+  const scopes = scopesInput.value
+    .split(",")
+    .map((scope) => scope.trim())
+    .filter((scope) => scope !== "");
+  return scopes.length === 0 ? undefined : scopes;
+}
+
+function isFullAccess(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 1 &&
+    value[0] === "*"
+  );
+}
 
 function errorKeyFor(error: unknown): string {
   if (error instanceof ApiError && KNOWN_ERRORS.has(error.code)) {
@@ -99,11 +122,17 @@ async function createToken() {
   creating.value = true;
   createErrorKey.value = null;
   try {
+    const input: Record<string, unknown> = { name: name.value.trim() };
+    const scopes = parseScopes();
+    if (scopes !== undefined) {
+      input.scopes = scopes;
+    }
     const result = await api<CreatedToken>("/api/actions/token.create", {
       method: "POST",
-      body: JSON.stringify({ name: name.value.trim() }),
+      body: JSON.stringify(input),
     });
     name.value = "";
+    scopesInput.value = "";
     secret.value = {
       title: t("page.tokens.secretTitle"),
       subtitle: t("page.tokens.secretSubtitle"),
@@ -183,6 +212,16 @@ onMounted(loadTokens);
             :disabled="creating"
           />
         </div>
+        <div class="field">
+          <label for="token-scopes">{{ t("page.tokens.form.scopes") }}</label>
+          <UiInput
+            id="token-scopes"
+            v-model="scopesInput"
+            :placeholder="t('page.tokens.form.scopesPlaceholder')"
+            :disabled="creating"
+          />
+          <p class="field__hint">{{ t("page.tokens.form.scopesHint") }}</p>
+        </div>
         <UiButton
           type="submit"
           :disabled="creating || name.trim() === ''"
@@ -212,6 +251,19 @@ onMounted(loadTokens);
     >
       <template #cell-prefix="{ value }">
         <code>{{ value }}</code>
+      </template>
+      <template #cell-scopes="{ row }">
+        <UiBadge v-if="isFullAccess(row.scopes)" tone="accent">
+          {{ t("page.tokens.allScopes") }}
+        </UiBadge>
+        <span v-else class="scope-list">
+          <code
+            v-for="scope in (row.scopes as string[])"
+            :key="scope"
+          >
+            {{ scope }}
+          </code>
+        </span>
       </template>
       <template #cell-status="{ row }">
         <UiBadge :tone="row.revokedAt === null ? 'success' : 'danger'">
@@ -328,6 +380,23 @@ onMounted(loadTokens);
 .field label {
   color: var(--fg-muted);
   font-size: 0.85rem;
+}
+
+.field__hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.scope-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.scope-list code {
+  font-size: 0.8rem;
 }
 
 .modal-backdrop {

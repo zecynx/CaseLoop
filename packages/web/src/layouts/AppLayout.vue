@@ -47,6 +47,11 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["tenant_admin"],
   },
   {
+    to: "/admin/trust",
+    labelKey: "layout.nav.trust",
+    roles: ["tenant_admin"],
+  },
+  {
     to: "/admin/audit",
     labelKey: "layout.nav.audit",
     roles: ["tenant_admin"],
