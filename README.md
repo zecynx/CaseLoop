@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M2）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server。产品显示名自 M2 起为 **CaseLoop**；仓库与包名的重命名随后单独提交，因此本 README 的旧章节仍保留 SearchBadcase 这一历史名称。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M2）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server。产品正式名称为 **CaseLoop**；UI 标题以及仓库与包名的重命名将在后续提交完成，因此当前界面与本 README 的旧章节仍显示 SearchBadcase 这一历史名称。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 ## 产品定位
 
@@ -82,7 +82,7 @@ id = "<kv namespace id>"
 pnpm --filter worker exec wrangler d1 migrations apply DB --local
 
 # 4. 配置连接器凭据加密 key（本地 .dev.vars，已被 .gitignore 忽略）
-cp packages/worker/.dev.vars.example packages/worker/.dev.vars
+#    不要直接复制模板：必须写入一个真实的 32 字节 key
 printf 'CREDENTIAL_KEY=%s\n' "$(openssl rand -hex 32)" > packages/worker/.dev.vars
 
 # 5. 构建一次前端静态资源（wrangler 的 ASSETS 目录必须存在）
@@ -100,7 +100,7 @@ pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 
 首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
 
-> **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret。
+> **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret。
 
 ## Case 台账与状态机
 
@@ -155,10 +155,10 @@ stateDiagram-v2
 
 ## 快照与保留策略
 
-- `snapshot.capture` 通过连接器重放 query，保存标准化结果、原始响应（最多 256 KiB，超出时截断并置 `truncated: true`）、以及相对同一分组上一份快照的 `diffSummary`。
-- `diffSummary` 包含 `added`、`removed`、`rankChanged`（`item_id` + `from`/`to` 排名）、`total.before`/`total.after`；分组内第一份快照的 `diffSummary` 为 `null`。
-- **分组**：有 `caseId` 时按「租户 + case」分组；没有 `caseId`（巡检/回归预演）时按「租户 + connector + query」分组。
-- **保留**：每个分组只保留最近 `SNAPSHOT_KEEP = 10` 份快照，由 Cron `23 * * * *`（每小时第 23 分钟）清理；清理幂等，第二次运行不会删除任何数据。触发器已在 `packages/worker/wrangler.toml` 的 `[triggers] crons` 中声明。
+- `snapshot.capture` 通过连接器重放 query，保存标准化结果、原始响应（最多 256 KiB，超出时截断并置 `truncated: true`）、以及相对同一差异分组上一份快照的 `diffSummary`。
+- `diffSummary` 包含 `added`、`removed`、`rankChanged`（`item_id` + `from`/`to` 排名）、`total.before`/`total.after`。**差异分组**为「租户 + case + connector + query」（无 `caseId` 时 case 维度为 `null`）；快照只与同组上一份比较，组内第一份的 `diffSummary` 为 `null`。
+- **保留分组**与差异分组不同：有 `caseId` 时按「租户 + case」保留（同一 case 下不同 connector/query 共享 10 份额度）；没有 `caseId`（巡检/回归预演）时按「租户 + connector + query」保留。
+- **保留**：每个保留分组只保留最近 `SNAPSHOT_KEEP = 10` 份快照，由 Cron `23 * * * *`（每小时第 23 分钟）清理；清理幂等，第二次运行不会删除任何数据。触发器已在 `packages/worker/wrangler.toml` 的 `[triggers] crons` 中声明。
 - 本地 `wrangler dev` 不会自动触发 Cron。需要手动验证时：
 
   ```bash
@@ -196,6 +196,7 @@ pnpm --filter ./packages/mcp build
 ```
 
 - MCP server 启动时读取 `GET /api/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线，例如 `cl_case_list`、`cl_snapshot_capture`。M2 共 22 个工具。
+- 注意：`cl_token_create` / `cl_token_list` / `cl_token_revoke` 是 session-only 动作；通过 Bearer API token 调用会返回 `403 session_required`，请在 Web UI 的「访问令牌」页创建/管理 token。
 - 可选 `CASELOOP_TIMEOUT_MS`，默认 `10000`。
 - worker 错误按 M1 envelope 映射为 `error: <code> (HTTP <status>)`；传输超时为 `error: timeout`。token 永远不会出现在错误信息中。
 - 也可以直接在终端运行 `CASELOOP_BASE_URL=... CASELOOP_API_TOKEN=... node packages/mcp/dist/index.js`，它会等待 stdin 上的 MCP JSON-RPC 消息。
@@ -248,7 +249,7 @@ pnpm --filter worker run deploy
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
 | Cron Trigger | `23 * * * *` | 快照保留清理（每分组保留 10 份） | `wrangler.toml` 的 `[triggers]`，部署时自动注册 |
-| Secret | `CREDENTIAL_KEY` | AES-256-GCM 加密连接器凭据 | `wrangler secret put CREDENTIAL_KEY` |
+| Secret | `CREDENTIAL_KEY` | AES-256-GCM 加密连接器凭据 | `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY` |
 
 ### CI 自动部署
 
@@ -281,7 +282,7 @@ pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker �
 2. `/setup` 创建首个管理员；在「访问令牌」页创建 token，复制只显示一次的 `cl_...`。
 3. 「连接器」页新建一个 Generic REST 连接器：点 preset 预填，填 endpoint（任意返回 JSON 的搜索接口），保存后点「测试」，应看到 `ok`、条目数与样本。没有外部搜索源时，可用任意返回 `{"data":[{"id":"sku-1","title":"..."}]}` 的本地 HTTP stub。
 4. 「台账」页新建 case；用相同 query 再建一次应提示去重并返回同一 case。进入详情页连续 capture 两次快照，第二份应显示 diff（added / removed / rankChanged）。
-5. 提交归因并确认；依次迁移 `new → triaged → attributed → fixing → pending_regression → closed → reopened → triaged`；再测试「拒绝已确认归因」回到 `triaged`，以及非法迁移返回 `409 invalid_transition`。
+5. 先迁移 `new → triaged`，提交归因并确认 → `attributed`（`new` 状态下不能确认归因，确认按钮会被禁用），再依次迁移 `attributed → fixing → pending_regression → closed → reopened → triaged`；另测试「拒绝已确认归因」回到 `triaged`，以及非法迁移返回 `409 invalid_transition`。
 6. 按上文构建并配置 MCP，调用 `cl_case_list`（可带 `status` 参数），确认返回台账数据；再用 `status` / `severity` 过滤验证 `case.list`。
 
 ## 已知限制
