@@ -98,7 +98,7 @@ describe("token actions via HTTP bridge", () => {
 
     const created = await createToken(cookie);
     expect(created).toMatchObject({ name: "cli", id: expect.any(String) });
-    expect(created.token).toMatch(/^sb_[0-9a-f]{64}$/);
+    expect(created.token).toMatch(/^cl_[0-9a-f]{64}$/);
     expect(created.prefix).toBe(created.token.slice(0, 10));
 
     // Plaintext must never be stored: only its SHA-256 hex digest.
@@ -127,6 +127,17 @@ describe("token actions via HTTP bridge", () => {
     });
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({ role: "tenant_admin" });
+  });
+
+  it("issued token matches the MCP validator regex ^cl_[0-9a-f]{64}$", async () => {
+    const cookie = await registerAndGetCookie();
+    const created = await createToken(cookie);
+
+    // Must stay in sync with TOKEN_PATTERN in packages/mcp/src/config.ts:
+    // a token minted here has to be accepted end-to-end by the MCP client.
+    const mcpTokenPattern = /^cl_[0-9a-f]{64}$/;
+    expect(created.token.startsWith("cl_")).toBe(true);
+    expect(created.token).toMatch(mcpTokenPattern);
   });
 
   it("token credential calling token.create → 403 session_required", async () => {
@@ -171,8 +182,8 @@ describe("token actions via HTTP bridge", () => {
       tenantId: crypto.randomUUID(),
       userId: crypto.randomUUID(),
       name: "foreign",
-      prefix: "sb_foreign",
-      tokenHash: await hashApiToken(`sb_${"b".repeat(64)}`),
+      prefix: "cl_foreign",
+      tokenHash: await hashApiToken(`cl_${"b".repeat(64)}`),
     });
 
     const cross = await action("token.revoke", { id: foreignId }, cookie);

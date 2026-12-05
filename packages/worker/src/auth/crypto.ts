@@ -8,7 +8,7 @@ import argon2WASM from "argon2-wasm-edge/wasm/argon2.wasm";
 // @ts-expect-error -- Wrangler bundles `.wasm` imports as WebAssembly.Module.
 import blake2bWASM from "argon2-wasm-edge/wasm/blake2b.wasm";
 
-export const API_TOKEN_PREFIX = "sb_";
+export const API_TOKEN_PREFIX = "cl_";
 
 // Global Constraints: timeCost=3, memorySize=65536, parallelism=1, hashLength=32.
 // argon2-wasm-edge names the time cost `iterations`.

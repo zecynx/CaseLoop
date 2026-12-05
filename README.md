@@ -40,7 +40,7 @@ Web UI (Vue) ─┐
 - **Web UI 与未来的 MCP 是同一动作层的两个客户端**。MCP 工具将从 action registry 生成，参数 schema 直接来自 zod，因此人类与 Agent 的行为天然一致。
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
-- **认证**：登录会话存 KV（`sb_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`sb_…`，只存哈希）。
+- **认证**：登录会话存 KV（`sb_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`cl_…`，只存哈希）。
 
 仓库结构：
 

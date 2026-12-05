@@ -201,7 +201,7 @@ git add -A && git commit -m "feat: d1 schema for tenants, users, memberships, to
 - Test: `packages/worker/test/crypto.test.ts`
 
 **Interfaces:**
-- Produces: `hashPassword(password: string): Promise<string>`、`verifyPassword(hash: string, password: string): Promise<boolean>`、`generateToken(): string`（32 字节随机 → 64 hex）、`hashApiToken(token: string): Promise<string>`（SHA-256 hex）、常量 `API_TOKEN_PREFIX = "sb_"`。
+- Produces: `hashPassword(password: string): Promise<string>`、`verifyPassword(hash: string, password: string): Promise<boolean>`、`generateToken(): string`（32 字节随机 → 64 hex）、`hashApiToken(token: string): Promise<string>`（SHA-256 hex）、常量 `API_TOKEN_PREFIX = "cl_"`。
 - Consumes: 无。
 
 - [ ] **Step 1: Write the failing test**
@@ -217,7 +217,7 @@ describe("crypto", () => {
     expect(generateToken()).toMatch(/^[0-9a-f]{64}$/);
   });
   it("hashApiToken is sha-256 hex and deterministic", async () => {
-    const t = "sb_" + generateToken();
+    const t = "cl_" + generateToken();
     expect(await hashApiToken(t)).toMatch(/^[0-9a-f]{64}$/);
     expect(await hashApiToken(t)).toBe(await hashApiToken(t));
   });
@@ -388,7 +388,7 @@ dispatch 流程（顺序固定）：`getAction`（无 → ActionError 404 `unkno
 **Interfaces:**
 - Produces:
   - `SESSION_COOKIE = "sb_session"`；`buildSessionCookie(token): string`、`clearSessionCookie(): string`
-  - 中间件（Hono `createMiddleware`）：`requireAuth`（双凭据：Bearer `sb_…` 优先 → `hashApiToken` 查 `api_tokens`（`revokedAt IS NULL`），throttled hourly 写 `last_used_at`；否则 cookie → KV；两支都每次请求复查 `users.status='active'`；任何失败 → `401 { error: "unauthorized" }`，绝不 500；成功后 `c.set("actor", Actor)`）、`requireSession`（`actor.authMethod === "token"` → `403 session_required`）、`requireRole(...roles)`（查 memberships，无 → `403 forbidden`）、`tenantScope`（`c.set("tenantId", actor.tenantId)`，20 行同 QueryJudge 模式）
+  - 中间件（Hono `createMiddleware`）：`requireAuth`（双凭据：Bearer `cl_…` 优先 → `hashApiToken` 查 `api_tokens`（`revokedAt IS NULL`），throttled hourly 写 `last_used_at`；否则 cookie → KV；两支都每次请求复查 `users.status='active'`；任何失败 → `401 { error: "unauthorized" }`，绝不 500；成功后 `c.set("actor", Actor)`）、`requireSession`（`actor.authMethod === "token"` → `403 session_required`）、`requireRole(...roles)`（查 memberships，无 → `403 forbidden`）、`tenantScope`（`c.set("tenantId", actor.tenantId)`，20 行同 QueryJudge 模式）
   - 路由：`GET /api/setup/status → { needsSetup: boolean }`（public）；`POST /api/auth/register {name,email,password} → 200 { ok: true }` + Set-Cookie（错误：`403 registration_closed`、`409 bootstrap_conflict`、`409 email_taken`）；`POST /api/auth/login {email,password} → 200 { ok: true }` + Set-Cookie（`401 invalid_credentials`，不区分未知邮箱/错误密码）；`POST /api/auth/logout → 204`；`GET /api/auth/me → { user: {id,email,name}, tenant: {id,name}, role }`。tenant 命名 `` `${name} 的团队` ``。
   - `src/validation.ts`：全局 hook，`400 { error: "invalid_params", issues }`。
 - Consumes: Task 2/3/4/5 全部。
@@ -429,7 +429,7 @@ describe("auth", () => {
 - Produces:
   - `POST /api/actions/:name`（`requireAuth + tenantScope`）：body 为 raw input；成功 `200` 返回 output JSON；`ActionError` → 对应 status + `{ error, issues? }`。
   - 动作 `token.create`（input `{ name: string(1..64) }`，permission `role: [tenant_admin, member]` + `sessionOnly: true`）→ `{ id, name, prefix, token }`（明文仅此一次）；`token.list`（input `{}`，同权限）→ 数组 `{ id, name, prefix, createdAt, lastUsedAt, revokedAt }`；`token.revoke`（input `{ id: string }`，同权限）→ `{ ok: true }`。
-  - 约束：`sb_` + 64 hex；存 SHA-256；`API_TOKEN_LIMIT = 20`，原子 `INSERT … SELECT … WHERE (SELECT COUNT(*) …) < 20`（超限 → `429 token_limit`）；revoke 用条件 UPDATE `WHERE revoked_at IS NULL AND tenant_id = ?`，`meta.changes === 0` → `404 not_found`（跨租户 id 同样 404）。
+  - 约束：`cl_` + 64 hex；存 SHA-256；`API_TOKEN_LIMIT = 20`，原子 `INSERT … SELECT … WHERE (SELECT COUNT(*) …) < 20`（超限 → `429 token_limit`）；revoke 用条件 UPDATE `WHERE revoked_at IS NULL AND tenant_id = ?`，`meta.changes === 0` → `404 not_found`（跨租户 id 同样 404）。
 - Consumes: Task 5 命令层、Task 6 中间件、Task 3 token 工具。
 
 - [ ] **Step 1: Write the failing test**
@@ -437,7 +437,7 @@ describe("auth", () => {
 ```ts
 describe("token actions via HTTP bridge", () => {
   it("create returns plaintext once; list shows prefix only; auth with token works", async () => {
-    // 注册 → POST /api/actions/token.create {name:"cli"} → 200，token 匹配 /^sb_[0-9a-f]{64}$/
+    // 注册 → POST /api/actions/token.create {name:"cli"} → 200，token 匹配 /^cl_[0-9a-f]{64}$/
     // token.list → prefix 一致且无 token 字段
     // 用 Authorization: Bearer <token> 调 GET /api/auth/me → 200
   });
@@ -613,6 +613,6 @@ Expected: 全绿；dry-run 无错误。
 ## Self-Review 记录
 
 - Spec 覆盖：M1 范围（脚手架/命令层/认证/token/审计/多租户）→ Task 1/5/6/7/5+11/2 全覆盖；信任策略字段（`trustDefault`）在 Task 5 落地元数据，系统 Agent 执行语义随 M3 实现（M3 计划时处理）；MCP 生成骨架在 M2 计划。
-- 类型一致性：`Actor`/`ActionDef`/`dispatchAction`/`auditLog`/`createDb`/`ApiError` 签名在 Task 5–11 间一致核对过；`sb_session`、`sb_`、`SESSION_TTL_SECONDS` 全文一致。
+- 类型一致性：`Actor`/`ActionDef`/`dispatchAction`/`auditLog`/`createDb`/`ApiError` 签名在 Task 5–11 间一致核对过；`sb_session`、`cl_`、`SESSION_TTL_SECONDS` 全文一致。
 - Review Focus 五条均已映射到对应任务的测试步骤。
 - 比例：测试代码块为断言级决策，实现步骤只给签名与文件路径，无函数体 transcript。

@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import {
+  API_TOKEN_PREFIX,
   hashPassword,
   verifyPassword,
   generateToken,
@@ -19,8 +20,12 @@ describe("crypto", () => {
   it("generateToken returns 64 hex chars", () => {
     expect(generateToken()).toMatch(/^[0-9a-f]{64}$/);
   });
+  it("API_TOKEN_PREFIX yields tokens accepted by the MCP validator", () => {
+    expect(API_TOKEN_PREFIX).toBe("cl_");
+    expect(`${API_TOKEN_PREFIX}${generateToken()}`).toMatch(/^cl_[0-9a-f]{64}$/);
+  });
   it("hashApiToken is sha-256 hex and deterministic", async () => {
-    const t = "sb_" + generateToken();
+    const t = `${API_TOKEN_PREFIX}${generateToken()}`;
     expect(await hashApiToken(t)).toMatch(/^[0-9a-f]{64}$/);
     expect(await hashApiToken(t)).toBe(await hashApiToken(t));
   });

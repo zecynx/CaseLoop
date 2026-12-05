@@ -213,7 +213,7 @@ describe("auth", () => {
     const [user] = await db.select().from(users);
     const [membership] = await db.select().from(memberships);
 
-    const plaintext = `sb_${"c".repeat(64)}`;
+    const plaintext = `cl_${"c".repeat(64)}`;
     await db.insert(apiTokens).values({
       id: crypto.randomUUID(),
       tenantId: membership.tenantId,
@@ -275,7 +275,7 @@ describe("auth", () => {
     const [user] = await db.select().from(users);
     const [membership] = await db.select().from(memberships);
 
-    const plaintext = `sb_${"a".repeat(64)}`;
+    const plaintext = `cl_${"a".repeat(64)}`;
     await db.insert(apiTokens).values({
       id: crypto.randomUUID(),
       tenantId: membership.tenantId,

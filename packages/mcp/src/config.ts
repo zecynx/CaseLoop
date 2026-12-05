@@ -4,7 +4,7 @@ export interface McpConfig {
   timeoutMs: number;
 }
 
-/** API tokens are issued by `token.create` as `sb_...`; MCP accepts `cl_...`. */
+/** API tokens are issued by `token.create` as `cl_...`; MCP accepts `cl_...`. */
 export const TOKEN_PATTERN = /^cl_[0-9a-f]{64}$/;
 export const DEFAULT_TIMEOUT_MS = 10_000;
 

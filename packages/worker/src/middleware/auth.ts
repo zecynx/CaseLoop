@@ -175,7 +175,7 @@ async function resolveActor(
 }
 
 /**
- * Dual-credential authentication. Bearer `sb_...` first, then the KV session
+ * Dual-credential authentication. Bearer `cl_...` first, then the KV session
  * cookie. Both branches re-check `users.status` on every request so disabling a
  * user takes effect immediately even with a live session.
  */
