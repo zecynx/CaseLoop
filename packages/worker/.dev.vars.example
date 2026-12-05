@@ -1,0 +1,4 @@
+# AES-256-GCM key used to encrypt connector credentials at rest.
+# Generate one with: openssl rand -hex 32
+# (base64 of 32 bytes, e.g. `openssl rand -base64 32`, is also accepted.)
+CREDENTIAL_KEY=
