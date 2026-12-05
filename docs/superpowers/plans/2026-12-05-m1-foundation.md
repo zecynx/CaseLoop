@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 搭建 SearchBadcase 的 monorepo 地基：多租户 D1 数据层、命令层（动作注册表 + dispatcher + 审计，方案 C 的核心）、认证（首用户 bootstrap、KV 会话、Bearer token）、成员管理与最小可用 Web 界面。
+**Goal:** 搭建 CaseLoop 的 monorepo 地基：多租户 D1 数据层、命令层（动作注册表 + dispatcher + 审计，方案 C 的核心）、认证（首用户 bootstrap、KV 会话、Bearer token）、成员管理与最小可用 Web 界面。
 
 **Architecture:** 所有领域操作经由命令层 dispatch（权限、校验、审计挂在该层）；Web 路由是命令层的薄封装（`POST /api/actions/:name`），为 M2 的 MCP 工具自动生成奠定结构基础。认证端点（cookie 语义）为常规 REST，但中间件产出的 Actor 直接喂给命令层。
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 仅 Workers runtime：worker 代码禁止 Node builtins；密码哈希用 `argon2-wasm-edge`（显式 WASM 注入），参数 `timeCost=3, memorySize=65536, parallelism=1, hashLength=32`。
-- 会话 cookie：`sb_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`；清除变体 `Max-Age=0`。会话 TTL 7 天，滑动续期节流 ≥1h（KV 1 write/key/s 限制）。
+- 会话 cookie：`cl_session=<token>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`；清除变体 `Max-Age=0`。会话 TTL 7 天，滑动续期节流 ≥1h（KV 1 write/key/s 限制）。
 - 首用户 bootstrap：`setup_state` 哨兵表，并发注册靠 UNIQUE 约束兜底 → `409 bootstrap_conflict`；哨兵+tenant+user+tenant_admin membership 在一个 `db.batch` 里提交。
 - 所有业务表带 `tenant_id`；跨租户 id 访问与不存在不可区分 → 404。
 - **所有领域写操作必须经命令层 dispatch；禁止路由层直接写库**（审计、权限、MCP 对等全靠它）。
@@ -387,7 +387,7 @@ dispatch 流程（顺序固定）：`getAction`（无 → ActionError 404 `unkno
 
 **Interfaces:**
 - Produces:
-  - `SESSION_COOKIE = "sb_session"`；`buildSessionCookie(token): string`、`clearSessionCookie(): string`
+  - `SESSION_COOKIE = "cl_session"`；`buildSessionCookie(token): string`、`clearSessionCookie(): string`
   - 中间件（Hono `createMiddleware`）：`requireAuth`（双凭据：Bearer `cl_…` 优先 → `hashApiToken` 查 `api_tokens`（`revokedAt IS NULL`），throttled hourly 写 `last_used_at`；否则 cookie → KV；两支都每次请求复查 `users.status='active'`；任何失败 → `401 { error: "unauthorized" }`，绝不 500；成功后 `c.set("actor", Actor)`）、`requireSession`（`actor.authMethod === "token"` → `403 session_required`）、`requireRole(...roles)`（查 memberships，无 → `403 forbidden`）、`tenantScope`（`c.set("tenantId", actor.tenantId)`，20 行同 QueryJudge 模式）
   - 路由：`GET /api/setup/status → { needsSetup: boolean }`（public）；`POST /api/auth/register {name,email,password} → 200 { ok: true }` + Set-Cookie（错误：`403 registration_closed`、`409 bootstrap_conflict`、`409 email_taken`）；`POST /api/auth/login {email,password} → 200 { ok: true }` + Set-Cookie（`401 invalid_credentials`，不区分未知邮箱/错误密码）；`POST /api/auth/logout → 204`；`GET /api/auth/me → { user: {id,email,name}, tenant: {id,name}, role }`。tenant 命名 `` `${name} 的团队` ``。
   - `src/validation.ts`：全局 hook，`400 { error: "invalid_params", issues }`。
@@ -397,7 +397,7 @@ dispatch 流程（顺序固定）：`getAction`（无 → ActionError 404 `unkno
 
 ```ts
 describe("auth", () => {
-  it("first register bootstraps tenant and sets cookie; second register → 403 registration_closed", async () => { /* postAuth helper；断言 set-cookie 含 sb_session=、/api/auth/me 返回 role tenant_admin、tenant 名 "A 的团队" */ });
+  it("first register bootstraps tenant and sets cookie; second register → 403 registration_closed", async () => { /* postAuth helper；断言 set-cookie 含 cl_session=、/api/auth/me 返回 role tenant_admin、tenant 名 "A 的团队" */ });
   it("concurrent bootstrap conflict maps to 409 bootstrap_conflict", async () => { /* 直接 db.batch 两次插 setup_state 模拟 / 或对未迁移库断言 UNIQUE→ActionError 映射 */ });
   it("login does not distinguish unknown email vs wrong password", async () => { /* 两者均 401 invalid_credentials */ });
   it("disabled user's session is rejected immediately", async () => {
@@ -613,6 +613,6 @@ Expected: 全绿；dry-run 无错误。
 ## Self-Review 记录
 
 - Spec 覆盖：M1 范围（脚手架/命令层/认证/token/审计/多租户）→ Task 1/5/6/7/5+11/2 全覆盖；信任策略字段（`trustDefault`）在 Task 5 落地元数据，系统 Agent 执行语义随 M3 实现（M3 计划时处理）；MCP 生成骨架在 M2 计划。
-- 类型一致性：`Actor`/`ActionDef`/`dispatchAction`/`auditLog`/`createDb`/`ApiError` 签名在 Task 5–11 间一致核对过；`sb_session`、`cl_`、`SESSION_TTL_SECONDS` 全文一致。
+- 类型一致性：`Actor`/`ActionDef`/`dispatchAction`/`auditLog`/`createDb`/`ApiError` 签名在 Task 5–11 间一致核对过；`cl_session`、`cl_`、`SESSION_TTL_SECONDS` 全文一致。
 - Review Focus 五条均已映射到对应任务的测试步骤。
 - 比例：测试代码块为断言级决策，实现步骤只给签名与文件路径，无函数体 transcript。

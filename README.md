@@ -44,7 +44,7 @@ Webhook ──────┘                                       ├─ zod �
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`cl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`cl_…`，只存哈希）。
 - **被动通道**：Web 上报页（`/report`）与 `POST /api/webhooks/report` 都只是 `case.create` 的入口，`source` 分别为 `manual` / `webhook`，不绕过命令层。
-- **补全 Agent**：`case.create` 成功后把 `{ caseId, tenantId }` 投递到 `case-enrich` 队列，消费者异步重放 query 抓取快照并写回时间线；人类与 Agent 看到的是同一条 case 时间线。
+- **补全 Agent**：新建 case 时把 `{ caseId, tenantId }` 投递到 `case-enrich` 队列（去重命中既有 case 时不投递），消费者异步重放 query 抓取快照并写回时间线；人类与 Agent 看到的是同一条 case 时间线。
 
 仓库结构：
 
@@ -163,7 +163,7 @@ Content-Type: application/json
 ### 补全 Agent（Queue）
 
 - 配置在 `packages/worker/wrangler.toml`：producer binding `CASE_ENRICH` → queue `case-enrich`；consumer `max_batch_size = 10`、`max_retries = 3`。默认导出同时保留 `fetch` 委托与 `scheduled` 快照清理，`queue` handler 按 `batch.queue` 分发，未知队列 ack 并记日志。
-- **触发**：`case.create` 成功（任意 source）后在 handler 内 best-effort 投递 `{ caseId, tenantId }`；`CASE_ENRICH` binding 缺失时只记日志，不影响创建。
+- **触发**：新建 case 时（任意 source；去重命中既有 case 时不投递）在 handler 内 best-effort 投递 `{ caseId, tenantId }`；`CASE_ENRICH` binding 缺失时只记日志，不影响创建。
 - **执行**：消费者读取 case，选择租户最早创建的连接器（`ORDER BY createdAt ASC LIMIT 1`），以 `trigger: "enrichment"` 复用 M2 快照机制重放 query；成功时写快照事件，并追加 `kind:"evidence"`、`payload.type:"enrichment"` 的证据事件（含 `snapshotId`、`itemCount`）。
 - **幂等**：case 已存在 `payload.type:"enrichment"` 的 evidence 事件时直接跳过，重投递不会产生重复快照或重复事件。
 - **失败语义**：无连接器、fetch 失败、解密失败等业务错误写入 `kind:"evidence"`、`payload.type:"enrichment_failed"` 的事件（含 `code`、`message`）后 **ack，不重试**；消息中的凭据按 M2 `sanitizeErrorMessage` 清洗。D1 等系统性错误才 `retry()`，交给队列按 `max_retries` 重投。
@@ -217,7 +217,7 @@ Trust 策略回答「这个动作是否必须由人类执行」。有效值 = �
 
 - 覆盖表为 `trust_policies(tenantId, action, trust)`，`trust` 取 `auto` / `confirm`；`trust.list` 返回每个动作的默认值、当前有效值与是否被覆盖，`trust.set` 仅 `tenant_admin` 可调用且 action 必须已注册。
 - **强制点**：`dispatchAction` 在权限与 scope 检查之后执行。actor 为 Bearer token 且有效 trust 为 `confirm` → `403 trust_requires_human`。人类 session 不受 trust 限制。
-- Web 入口：`/admin/trust`（`tenant_admin`）按动作列出当前策略，并可直接下拉切换 `auto` / `confirm`；`trust.list` 本身对三种角色开放，非管理员可用 API/MCP 只读查询。
+- Web 入口：`/admin/trust` 导航仅 `tenant_admin` 可见；其他角色可直接访问该路由但页面只读。管理员可按动作列出当前策略并下拉切换 `auto` / `confirm`（`trust.set` 仅 `tenant_admin`）；`trust.list` 对三种角色开放。
 - 默认值：只有下表动作默认 `confirm`，其余动作默认 `auto`。
 
 | 默认 `confirm` 的动作 | 原因 |
@@ -334,7 +334,11 @@ pnpm --filter worker run deploy
 - 推送的是 **tag**（如 `v0.1.0`），普通分支 push / PR 不部署；
 - 仓库配置了 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。缺失时 job 会打印提示并跳过部署，不会让 CI 变红。
 
-部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行，且只有 `test` / `build-web` 均通过后才会运行。发版示例：
+部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行，且只有 `test` / `build-web` 均通过后才会运行。
+
+> 首次带 tag 自动部署前，需先手动创建 `case-enrich` 队列（`pnpm --filter worker exec wrangler queues create case-enrich`）；`deploy.sh` 只做迁移、构建与发布，不会创建队列。
+
+发版示例：
 
 ```bash
 git tag v0.1.0
