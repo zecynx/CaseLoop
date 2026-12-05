@@ -1,41 +1,22 @@
-import { and, desc, eq, isNull, lt, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, lt, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { ConnectorError } from "../connector/rest";
+import { snapshots } from "../db/schema";
 import {
-  ConnectorError,
-  fetchSearch,
-  requestTplSchema,
-  responseMapSchema,
-  type NormalizedItem,
-} from "../connector/rest";
-import type { DrizzleDb } from "../db/client";
-import { caseEvents, cases, snapshots } from "../db/schema";
-import {
-  computeDiff,
-  truncateRaw,
-  type DiffSummary,
-} from "../domain/snapshot-diff";
-import { eventActor, findCase } from "./case";
-import {
-  decryptAuthConfig,
-  findConnector,
-  requireCredentialKey,
-} from "./connector";
+  captureSnapshotCore,
+  parseDiffSummary,
+  parseItems,
+  RAW_JSON_CAP_BYTES,
+  SNAPSHOT_TRIGGERS,
+  type SnapshotDto,
+  type SnapshotTrigger,
+} from "../domain/capture";
 import { ActionError, defineAction, type Permission } from "./types";
 
+export { captureSnapshotCore, RAW_JSON_CAP_BYTES };
+export type { SnapshotDto, SnapshotTrigger } from "../domain/capture";
+
 export const SNAPSHOT_PAGE_SIZE = 50;
-/** Raw responses are capped at 256 KiB per the snapshot retention spec. */
-export const RAW_JSON_CAP_BYTES = 262_144;
-
-const SNAPSHOT_FETCH_SIZE = 20;
-
-const TRIGGERS = [
-  "manual",
-  "enrichment",
-  "patrol",
-  "regression",
-] as const;
-
-type SnapshotTrigger = (typeof TRIGGERS)[number];
 
 const writePermission: Permission = {
   kind: "role",
@@ -51,7 +32,7 @@ const captureInput = z.object({
   connectorId: z.string().min(1),
   query: z.string().trim().min(1).max(500),
   caseId: z.string().min(1).optional(),
-  trigger: z.enum(TRIGGERS).default("manual"),
+  trigger: z.enum(SNAPSHOT_TRIGGERS).default("manual"),
 });
 
 const listInput = z.object({
@@ -68,45 +49,9 @@ const getInput = z.object({
   id: z.string().min(1),
 });
 
-export interface SnapshotDto {
-  id: string;
-  tenantId: string;
-  caseId: string | null;
-  connectorId: string;
-  query: string;
-  items: NormalizedItem[];
-  rawJson: string | null;
-  truncated: boolean;
-  diffSummary: DiffSummary | null;
-  trigger: SnapshotTrigger;
-  createdAt: Date;
-}
-
 export interface SnapshotListOutput {
   rows: SnapshotDto[];
   nextCursor?: string;
-}
-
-function safeJsonParse(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-}
-
-function parseItems(raw: string): NormalizedItem[] {
-  const parsed = safeJsonParse(raw);
-  return Array.isArray(parsed) ? (parsed as NormalizedItem[]) : [];
-}
-
-function parseDiffSummary(raw: string | null): DiffSummary | null {
-  if (raw === null) return null;
-  const parsed = safeJsonParse(raw);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return null;
-  }
-  return parsed as DiffSummary;
 }
 
 function serializeSnapshot(
@@ -137,35 +82,6 @@ function cursorCondition(cursor: string): SQL | undefined {
   );
 }
 
-/**
- * Previous snapshot in the same diff group. `caseId: null` is a first-class
- * group key, so the lookup uses `IS NULL` rather than equality.
- */
-async function findPreviousSnapshot(
-  db: DrizzleDb,
-  tenantId: string,
-  caseId: string | undefined,
-  connectorId: string,
-  query: string,
-) {
-  const [row] = await db
-    .select()
-    .from(snapshots)
-    .where(
-      and(
-        eq(snapshots.tenantId, tenantId),
-        eq(snapshots.connectorId, connectorId),
-        eq(snapshots.query, query),
-        caseId === undefined
-          ? isNull(snapshots.caseId)
-          : eq(snapshots.caseId, caseId),
-      ),
-    )
-    .orderBy(desc(snapshots.createdAt), desc(snapshots.id))
-    .limit(1);
-  return row;
-}
-
 function connectorActionError(error: ConnectorError): ActionError {
   // A stored config that fails validation is an internal data problem; fetch,
   // HTTP, JSON, and mapping failures are upstream errors.
@@ -187,130 +103,28 @@ export const captureSnapshotAction = defineAction<
     entityId: (out) => out.id,
   },
   handler: async (ctx, input) => {
-    const tenantId = ctx.actor.tenantId;
-
-    const connector = await findConnector(
-      ctx.db,
-      tenantId,
-      input.connectorId,
-    );
-    if (connector === undefined) {
-      throw new ActionError(404, "not_found");
-    }
-
-    // Validate the case before spending a fetch (and before writing anything).
-    if (input.caseId !== undefined) {
-      const caseRow = await findCase(ctx.db, tenantId, input.caseId);
-      if (caseRow === undefined) {
-        throw new ActionError(404, "not_found");
-      }
-    }
-
-    const key = await requireCredentialKey(ctx.env);
-    const auth = await decryptAuthConfig(key, connector.authConfig);
-
-    // The database is the source of truth; never hand fetchSearch a config that
-    // has not been validated.
-    const tplResult = requestTplSchema.safeParse(
-      safeJsonParse(connector.requestTpl),
-    );
-    if (!tplResult.success) {
-      throw new ActionError(500, "invalid_connector_config");
-    }
-    const mapResult = responseMapSchema.safeParse(
-      safeJsonParse(connector.responseMap),
-    );
-    if (!mapResult.success) {
-      throw new ActionError(500, "invalid_connector_config");
-    }
-
-    let result: Awaited<ReturnType<typeof fetchSearch>>;
     try {
-      result = await fetchSearch(ctx.fetchFn, {
-        endpoint: connector.endpoint,
-        requestTpl: tplResult.data,
-        responseMap: mapResult.data,
-        auth,
-        query: input.query,
-        size: SNAPSHOT_FETCH_SIZE,
-      });
+      return await captureSnapshotCore(
+        {
+          db: ctx.db,
+          env: ctx.env,
+          fetchFn: ctx.fetchFn,
+          actor: ctx.actor,
+        },
+        {
+          tenantId: ctx.actor.tenantId,
+          connectorId: input.connectorId,
+          query: input.query,
+          caseId: input.caseId,
+          trigger: input.trigger,
+        },
+      );
     } catch (error) {
       if (error instanceof ConnectorError) {
         throw connectorActionError(error);
       }
       throw error;
     }
-
-    const previous = await findPreviousSnapshot(
-      ctx.db,
-      tenantId,
-      input.caseId,
-      input.connectorId,
-      input.query,
-    );
-    const diffSummary =
-      previous === undefined
-        ? null
-        : computeDiff(parseItems(previous.items), result.items);
-
-    const id = crypto.randomUUID();
-    const now = new Date();
-    const raw = truncateRaw(result.rawJson, RAW_JSON_CAP_BYTES);
-    const row: typeof snapshots.$inferInsert = {
-      id,
-      tenantId,
-      caseId: input.caseId ?? null,
-      connectorId: input.connectorId,
-      query: input.query,
-      items: JSON.stringify(result.items),
-      rawJson: raw.text,
-      truncated: raw.truncated,
-      diffSummary:
-        diffSummary === null ? null : JSON.stringify(diffSummary),
-      trigger: input.trigger,
-      createdAt: now,
-    };
-
-    if (input.caseId === undefined) {
-      await ctx.db.insert(snapshots).values(row);
-    } else {
-      // Same batch pattern as the case timeline writes: the snapshot, its
-      // timeline event, and the case's updatedAt land together.
-      await ctx.db.batch([
-        ctx.db.insert(snapshots).values(row),
-        ctx.db.insert(caseEvents).values({
-          id: crypto.randomUUID(),
-          caseId: input.caseId,
-          ...eventActor(ctx.actor),
-          kind: "snapshot",
-          payload: JSON.stringify({
-            snapshotId: id,
-            connectorId: input.connectorId,
-            query: input.query,
-            trigger: input.trigger,
-          }),
-          createdAt: now,
-        }),
-        ctx.db
-          .update(cases)
-          .set({ updatedAt: now })
-          .where(eq(cases.id, input.caseId)),
-      ]);
-    }
-
-    return {
-      id,
-      tenantId,
-      caseId: input.caseId ?? null,
-      connectorId: input.connectorId,
-      query: input.query,
-      items: result.items,
-      rawJson: raw.text,
-      truncated: raw.truncated,
-      diffSummary,
-      trigger: input.trigger,
-      createdAt: now,
-    };
   },
 });
 

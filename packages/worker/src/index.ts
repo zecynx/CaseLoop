@@ -2,6 +2,7 @@ import { DrizzleQueryError } from "drizzle-orm/errors";
 import { Hono } from "hono";
 import { runSnapshotRetention } from "./cron/cleanup";
 import { createDb } from "./db/client";
+import { handleQueue } from "./enrich/consumer";
 import type { Env } from "./env";
 import type { AppEnv } from "./middleware/auth";
 import { actionRoutes } from "./routes/actions";
@@ -106,4 +107,5 @@ export default {
     return env.ASSETS.fetch(request);
   },
   scheduled: handleScheduled,
+  queue: handleQueue,
 } satisfies ExportedHandler<Env>;

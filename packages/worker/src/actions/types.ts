@@ -1,6 +1,7 @@
 import type { ZodType } from "zod";
 import type { DrizzleDb } from "../db/client";
 import type { MembershipRole } from "../db/schema";
+import type { Env } from "../env";
 
 export type ActorType = "user" | "token" | "system";
 
@@ -21,6 +22,7 @@ export type Permission =
 /** Environment bindings an action may need beyond DB/KV. */
 export interface ActionEnvironment {
   CREDENTIAL_KEY?: string;
+  CASE_ENRICH?: Env["CASE_ENRICH"];
 }
 
 export interface ActionContext {

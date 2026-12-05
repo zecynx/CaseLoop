@@ -151,6 +151,22 @@ export const createCaseAction = defineAction<
     const actor = ctx.actor;
     const id = crypto.randomUUID();
 
+    // Best-effort enrichment trigger: a missing binding or a send failure must
+    // never turn a successful create into an error.
+    const enqueueEnrich = async (caseId: string): Promise<void> => {
+      if (ctx.env.CASE_ENRICH === undefined) {
+        console.warn(
+          "case.create: CASE_ENRICH binding missing; enrichment skipped",
+        );
+        return;
+      }
+      try {
+        await ctx.env.CASE_ENRICH.send({ caseId, tenantId: actor.tenantId });
+      } catch (error) {
+        console.error("case.create: enrichment enqueue failed", error);
+      }
+    };
+
     // Dedupe is decided inside the write, so two concurrent creates cannot
     // both observe "no open case" and insert duplicates. A reopened case is
     // still open and therefore a valid dedupe target.
@@ -172,7 +188,9 @@ export const createCaseAction = defineAction<
       if (row === undefined) {
         throw new ActionError(500, "internal_server_error");
       }
-      return serializeCase(row);
+      const created = serializeCase(row);
+      await enqueueEnrich(created.id);
+      return created;
     }
 
     const existing = await findOpenCase(ctx.db, actor.tenantId, input.query);
@@ -196,7 +214,9 @@ export const createCaseAction = defineAction<
       if (row === undefined) {
         throw new ActionError(500, "internal_server_error");
       }
-      return serializeCase(row);
+      const created = serializeCase(row);
+      await enqueueEnrich(created.id);
+      return created;
     }
 
     const now = new Date();
