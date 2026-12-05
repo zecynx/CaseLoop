@@ -103,7 +103,7 @@ pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 生产部署按「先迁移、再构建、最后发布」的顺序执行，保证代码与 schema 一起上线：
 
 ```bash
-pnpm --filter worker deploy
+pnpm --filter worker run deploy
 # 等价于：
 # bash packages/worker/scripts/deploy.sh
 ```
