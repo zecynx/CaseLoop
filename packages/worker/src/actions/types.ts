@@ -1,0 +1,51 @@
+import type { ZodType } from "zod";
+import type { DrizzleDb } from "../db/client";
+import type { MembershipRole } from "../db/schema";
+
+export type ActorType = "user" | "token" | "system";
+
+export interface Actor {
+  type: ActorType;
+  userId: string | null; // null for system actors
+  tenantId: string; // may be "" for public actions
+  role: MembershipRole | null;
+  authMethod: "session" | "token" | "system";
+}
+
+export type Permission =
+  | { kind: "public" }
+  | { kind: "role"; roles: MembershipRole[]; sessionOnly?: boolean };
+
+export interface ActionContext {
+  db: DrizzleDb;
+  kv: KVNamespace;
+  actor: Actor;
+}
+
+export interface ActionDef<I = unknown, O = unknown> {
+  name: string; // "token.create" style, unique
+  description: string; // English, surfaced to M2 MCP tools
+  input: ZodType<I>;
+  permission: Permission;
+  trustDefault: "auto" | "confirm"; // M3 trust policy for system agents
+  audit: {
+    entity: string;
+    entityId?: (out: O) => string | null;
+  };
+  handler: (ctx: ActionContext, input: I) => Promise<O>;
+}
+
+export class ActionError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    public issues?: unknown,
+  ) {
+    super(code);
+    this.name = "ActionError";
+  }
+}
+
+export function defineAction<I, O>(def: ActionDef<I, O>): ActionDef<I, O> {
+  return def;
+}
