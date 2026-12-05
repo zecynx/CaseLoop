@@ -3,6 +3,7 @@ import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
+import { decryptAuthConfig } from "../src/actions/connector";
 import { createDb } from "../src/db/client";
 import type { DrizzleDb } from "../src/db/client";
 import { auditLogs, searchConnectors } from "../src/db/schema";
@@ -439,6 +440,50 @@ describe("connector actions", () => {
       code: "invalid_connector_config",
     });
     expect((await rowById(created.id))?.name).toBe("Primary search");
+  });
+
+  it("update repairs corrupt stored auth when a replacement authConfig is supplied", async () => {
+    const actor = makeActor(tenantA);
+    const created = await createConnector(actor);
+
+    // Simulate a corrupt row (or ciphertext from a rotated CREDENTIAL_KEY).
+    await db
+      .update(searchConnectors)
+      .set({ authConfig: "not-ciphertext" })
+      .where(eq(searchConnectors.id, created.id));
+
+    const replacement: AuthConfig = {
+      type: "header",
+      name: "X-API-Key",
+      value: "repaired-secret-value",
+    };
+    const updated = (await run(actor, "connector.update", {
+      id: created.id,
+      name: "Repaired search",
+      authConfig: replacement,
+    })) as ConnectorDto;
+
+    // A supplied replacement is used for the response, so the corrupt stored
+    // value neither blocks the write nor appears in the output.
+    expect(updated).toMatchObject({
+      id: created.id,
+      name: "Repaired search",
+      authConfig: { type: "header", name: "X-API-Key", value: MASKED },
+    });
+
+    const row = await rowById(created.id);
+    if (row === undefined) throw new Error("updated row should exist");
+    expect(row.name).toBe("Repaired search");
+    expect(row.authConfig).not.toBe("not-ciphertext");
+    expect(row.authConfig).not.toContain(replacement.value);
+
+    // The stored replacement decrypts and validates, so the connector is
+    // usable again without delete/recreate.
+    const key = await loadCredentialKey({ CREDENTIAL_KEY: HEX_KEY });
+    if (key === null) throw new Error("test key should load");
+    await expect(decryptAuthConfig(key, row.authConfig)).resolves.toEqual(
+      replacement,
+    );
   });
 
   it("is tenant scoped and enforces the brief's permissions", async () => {

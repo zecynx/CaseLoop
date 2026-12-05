@@ -313,10 +313,19 @@ export const updateConnectorAction = defineAction<
 
     // An update is a write: fail closed even when authConfig is omitted.
     const key = await requireCredentialKey(ctx.env);
-    // Decrypt and validate the stored auth before touching the row. Otherwise
-    // an update that omits authConfig could persist other fields and only then
-    // fail to build the response from corrupt ciphertext (partial write).
-    const existingAuth = await decryptAuthConfig(key, existing.authConfig);
+    // The auth used for the response is either the caller's replacement or the
+    // stored value. When authConfig is omitted, decrypt and validate the stored
+    // auth *before* touching the row: otherwise the UPDATE could persist other
+    // fields and only then fail to build the response from corrupt ciphertext
+    // (partial write). When a replacement is supplied, skip decrypting the old
+    // ciphertext entirely — it is unused, and refusing to write would block the
+    // only repair path for a corrupt/rotated-auth connector.
+    let auth: ConnectorAuthConfig;
+    if (input.authConfig === undefined) {
+      auth = await decryptAuthConfig(key, existing.authConfig);
+    } else {
+      auth = input.authConfig;
+    }
 
     const set: {
       updatedAt: Date;
@@ -362,7 +371,6 @@ export const updateConnectorAction = defineAction<
       throw new ActionError(404, "not_found");
     }
 
-    const auth = input.authConfig ?? existingAuth;
     return toDto(updated, auth);
   },
 });
