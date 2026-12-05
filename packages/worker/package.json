@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "test": "vitest run",
-    "deploy": "wrangler deploy"
+    "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
     "@hono/zod-validator": "^0.9.1",
