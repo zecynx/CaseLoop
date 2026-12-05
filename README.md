@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M2）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M3）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 ## 产品定位
 
@@ -26,14 +26,16 @@
 }
 ```
 
-任何状态变更都必须经过 `dispatchAction`（`packages/worker/src/actions/dispatch.ts`），顺序固定为 **解析 → zod 校验 → 权限 → handler → 审计**。路由层不允许绕过命令层直接写库：
+任何状态变更都必须经过 `dispatchAction`（`packages/worker/src/actions/dispatch.ts`），顺序固定为 **解析 → zod 校验 → 权限 → scope → trust → handler → 审计**。路由层不允许绕过命令层直接写库：
 
 ```
 Web UI (Vue) ─┐
               ├──▶ POST /api/actions/:name ──▶ dispatchAction ──▶ action handler
-MCP (stdio) ──┘         （同一动作契约）              │
-                                                      ├─ zod 校验
+MCP (stdio) ──┤         （同一动作契约）              │
+Webhook ──────┘                                       ├─ zod 校验
                                                       ├─ 权限（角色 / token）
+                                                      ├─ scope（token 允许的动作）
+                                                      ├─ trust（token 是否需要人类确认）
                                                       └─ 审计（append-only、脱敏）
 ```
 
@@ -41,13 +43,15 @@ MCP (stdio) ──┘         （同一动作契约）              │
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`cl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`cl_…`，只存哈希）。
+- **被动通道**：Web 上报页（`/report`）与 `POST /api/webhooks/report` 都只是 `case.create` 的入口，`source` 分别为 `manual` / `webhook`，不绕过命令层。
+- **补全 Agent**：`case.create` 成功后把 `{ caseId, tenantId }` 投递到 `case-enrich` 队列，消费者异步重放 query 抓取快照并写回时间线；人类与 Agent 看到的是同一条 case 时间线。
 
 仓库结构：
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、连接器、快照保留 Cron |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：台账、详情、连接器设置 |
+| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、连接器、快照保留 Cron、补全队列消费者 |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：台账、详情、上报、连接器 / 信任策略 / 令牌设置 |
 | `packages/mcp` | stdio MCP server：从动作注册表生成 `cl_*` 工具 |
 | `docs` | 设计文档与实施计划 |
 
@@ -62,6 +66,7 @@ pnpm install
 # 2. 创建 Cloudflare 资源（一次性）
 pnpm --filter worker exec wrangler d1 create caseloop-db      # → database_id
 pnpm --filter worker exec wrangler kv namespace create SESSIONS # → id
+pnpm --filter worker exec wrangler queues create case-enrich    # 补全 Agent 队列
 ```
 
 把上一步输出的 id 回填到 `packages/worker/wrangler.toml`（`database_name` 保持与远程资源名一致）：
@@ -78,7 +83,7 @@ id = "<kv namespace id>"
 ```
 
 ```bash
-# 3. 应用本地迁移（D1 schema，包含 M2 的 cases / case_events / attributions / snapshots / search_connectors）
+# 3. 应用本地迁移（D1 schema，包含 M2/M3 的 cases / case_events / attributions / snapshots / search_connectors / trust_policies 与 api_tokens.scopes）
 pnpm --filter worker exec wrangler d1 migrations apply DB --local
 
 # 4. 配置连接器凭据加密 key（本地 .dev.vars，已被 .gitignore 忽略）
@@ -98,9 +103,9 @@ pnpm --filter worker dev
 pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 ```
 
-首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
+`wrangler dev` 会同时模拟 `case-enrich` 队列，`case.create` 产生的补全消息由本地消费者异步处理，不需要额外启动进程。首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
 
-> **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret。
+> **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret，M3 也没有新增 secret，只新增 `CASE_ENRICH` 队列 binding。
 
 ## Case 台账与状态机
 
@@ -128,6 +133,41 @@ stateDiagram-v2
 - 每次状态迁移都写入 `case_events` 时间线（`transition` / `attribution` / `evidence` / `snapshot` / `note`）；`case.get` 返回时间线与当前归因，详情页据此渲染。
 - **去重**：同租户内 query 完全相同且存在未关闭 case（`status != closed`，`reopened` 算未关闭）时，`case.create` 不新建，返回既有 case 并附带 `deduped: true`，同时在其时间线追加一条 `evidence` 事件。
 - `case.list` 支持按 `status` / `source` / `severity` 过滤，并使用与审计日志一致的游标分页（`nextCursor`）。
+
+## 被动上报与补全 Agent
+
+M3 把被动上报收进两条入口，并在 case 创建后自动补全上下文。两条入口都只调用 `case.create`，因此权限、去重、审计与补全触发完全一致。
+
+### Web 上报页
+
+- 路由 `/report`，`member` 与 `tenant_admin` 可见（`viewer` 隐藏，worker 权限兜底）。
+- 表单字段：`query`（必填，≤500 字符）、`description`、`severity`；提交即 `case.create`，`source="manual"`。
+- 创建成功后跳转 `/cases/:id`，并提示「补全 Agent 正在重放抓取，稍后在时间线查看 enrichment 事件」；命中已有未关闭 case 时提示去重并跳转到既有 case。
+- 补全异步执行，因此详情页可能先显示空时间线，稍后出现 `snapshot` 与 `evidence(enrichment)` 事件。
+
+### Webhook 入口
+
+```http
+POST /api/webhooks/report
+Authorization: Bearer cl_<64 位小写十六进制>
+Content-Type: application/json
+
+{"query":"蓝牙耳机 延迟","description":"客服工单 #1234","severity":"high"}
+```
+
+- 认证复用 Bearer API token（session cookie 也可用）；actor 与租户只来自凭据，不读取 body。token 的 scopes / trust 策略在 `dispatchAction` 内自然生效。
+- body：`query`（必填）、`description?`、`severity?`（`low` / `medium` / `high` / `critical`）。
+- 成功 `201 {"caseId":"…"}`；命中未关闭 case 去重时额外返回 `"deduped": true`。
+- 错误沿用 M1 envelope：无/无效凭据 `401 unauthorized`、非法 body `400 invalid_params`、权限不足 `403 forbidden`、scope/trust 拒绝见下文。
+
+### 补全 Agent（Queue）
+
+- 配置在 `packages/worker/wrangler.toml`：producer binding `CASE_ENRICH` → queue `case-enrich`；consumer `max_batch_size = 10`、`max_retries = 3`。默认导出同时保留 `fetch` 委托与 `scheduled` 快照清理，`queue` handler 按 `batch.queue` 分发，未知队列 ack 并记日志。
+- **触发**：`case.create` 成功（任意 source）后在 handler 内 best-effort 投递 `{ caseId, tenantId }`；`CASE_ENRICH` binding 缺失时只记日志，不影响创建。
+- **执行**：消费者读取 case，选择租户最早创建的连接器（`ORDER BY createdAt ASC LIMIT 1`），以 `trigger: "enrichment"` 复用 M2 快照机制重放 query；成功时写快照事件，并追加 `kind:"evidence"`、`payload.type:"enrichment"` 的证据事件（含 `snapshotId`、`itemCount`）。
+- **幂等**：case 已存在 `payload.type:"enrichment"` 的 evidence 事件时直接跳过，重投递不会产生重复快照或重复事件。
+- **失败语义**：无连接器、fetch 失败、解密失败等业务错误写入 `kind:"evidence"`、`payload.type:"enrichment_failed"` 的事件（含 `code`、`message`）后 **ack，不重试**；消息中的凭据按 M2 `sanitizeErrorMessage` 清洗。D1 等系统性错误才 `retry()`，交给队列按 `max_retries` 重投。
+- 本地 `wrangler dev` 自动模拟队列消费；生产需要先 `wrangler queues create case-enrich`（见「部署」）。
 
 ## 搜索连接器
 
@@ -169,6 +209,38 @@ stateDiagram-v2
 
   其中 `worker=caseloop` 对应 `wrangler.toml` 的 `name`。
 
+## Trust 策略与 Token 权限范围
+
+### Trust 策略（谁需要人类确认）
+
+Trust 策略回答「这个动作是否必须由人类执行」。有效值 = 租户覆盖行 ?? 动作的 `trustDefault`，不为单个动作做更复杂的策略引擎。
+
+- 覆盖表为 `trust_policies(tenantId, action, trust)`，`trust` 取 `auto` / `confirm`；`trust.list` 返回每个动作的默认值、当前有效值与是否被覆盖，`trust.set` 仅 `tenant_admin` 可调用且 action 必须已注册。
+- **强制点**：`dispatchAction` 在权限与 scope 检查之后执行。actor 为 Bearer token 且有效 trust 为 `confirm` → `403 trust_requires_human`。人类 session 不受 trust 限制。
+- Web 入口：`/admin/trust`（`tenant_admin`）按动作列出当前策略，并可直接下拉切换 `auto` / `confirm`；`trust.list` 本身对三种角色开放，非管理员可用 API/MCP 只读查询。
+- 默认值：只有下表动作默认 `confirm`，其余动作默认 `auto`。
+
+| 默认 `confirm` 的动作 | 原因 |
+| --- | --- |
+| `token.create`、`token.revoke` | 凭证签发与吊销 |
+| `member.invite`、`member.resetPassword`、`member.disable` | 成员与账号安全 |
+| `case.confirmAttribution`、`case.rejectAttribution` | 归因裁决 |
+
+> 设计取舍：`token.create` 等动作同时是 session-only，token actor 本来就会被 `403 session_required` 拦住；trust 默认值仍标为 `confirm`，以便未来放宽 session-only 时保留人类确认语义。
+
+### Token scopes（Token 能调用哪些动作）
+
+`api_tokens.scopes` 是 JSON 字符串数组，**nullable**：
+
+- `NULL`（M1 已发 token / 创建时未指定）视为 `["*"]`，允许全部动作，保持向后兼容。
+- `"*"`：允许全部动作。
+- `"case.*"`：命名空间前缀匹配，允许所有 `case.` 开头的动作。
+- `"case.list"`：精确匹配单个动作。
+
+不匹配 → `403 token_scope_denied`。检查顺序先于 trust：先判断「这个凭证能不能调这个动作」，再判断「这个动作要不要人类」。合法的 scope 形如 `*`、`<namespace>.*`、`<namespace>.<action>`。
+
+在 Web UI 的「访问令牌」页创建 token 时可用逗号分隔输入 scopes（留空 = 全部）；API 调用 `token.create` 时传 `{"scopes":["case.*"]}`，`token.list` 回读规范化后的数组。`token.create` / `token.list` / `token.revoke` 本身是 session-only 动作，不能用一个 API token 去管理另一个 API token。
+
 ## MCP Server
 
 `packages/mcp` 是私有 workspace 包，**不能用 `npx` 从 npm 安装**；请先构建，再让 MCP 客户端用 `node` 直接启动 `dist/index.js`。
@@ -195,15 +267,16 @@ pnpm --filter ./packages/mcp build
 }
 ```
 
-- MCP server 启动时读取 `GET /api/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线，例如 `cl_case_list`、`cl_snapshot_capture`。M2 共 22 个工具。
+- MCP server 启动时读取 `GET /api/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线，例如 `cl_case_list`、`cl_snapshot_capture`。M3 共 24 个工具，新增 `cl_trust_list`、`cl_trust_set`。
+- MCP 使用 Bearer token，因此同样受 token scopes 与 trust 策略约束：token 没有对应 scope → `403 token_scope_denied`；调用默认 `confirm` 的动作 → `403 trust_requires_human`。需要 Agent 执行 confirm 类动作时，由管理员在 `/admin/trust` 把该动作改为 `auto`。
 - 注意：`cl_token_create` / `cl_token_list` / `cl_token_revoke` 是 session-only 动作；通过 Bearer API token 调用会返回 `403 session_required`，请在 Web UI 的「访问令牌」页创建/管理 token。
 - 可选 `CASELOOP_TIMEOUT_MS`，默认 `10000`。
 - worker 错误按 M1 envelope 映射为 `error: <code> (HTTP <status>)`；传输超时为 `error: timeout`。token 永远不会出现在错误信息中。
 - 也可以直接在终端运行 `CASELOOP_BASE_URL=... CASELOOP_API_TOKEN=... node packages/mcp/dist/index.js`，它会等待 stdin 上的 MCP JSON-RPC 消息。
 
-## 动作清单（M2）
+## 动作清单（M3）
 
-所有动作都可经 `POST /api/actions/:name` 调用；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 M2 结束时注册的全部动作（含 M1 的令牌/成员动作）。
+所有动作都可经 `POST /api/actions/:name` 调用；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 M3 结束时注册的全部动作（共 24 个，含 M1 的令牌/成员动作与 M3 的 trust 动作）。
 
 | 领域 | 动作 |
 | --- | --- |
@@ -213,12 +286,14 @@ pnpm --filter ./packages/mcp build
 | 归因 | `case.submitAttribution`、`case.confirmAttribution`、`case.rejectAttribution` |
 | 连接器 | `connector.create`、`connector.list`、`connector.update`、`connector.delete`、`connector.test` |
 | 快照 | `snapshot.capture`、`snapshot.list`、`snapshot.get` |
+| Trust | `trust.list`、`trust.set` |
 
 ## 部署
 
-首次上线时，在 Worker 部署完成后、开始使用连接器之前，写入生产凭据加密 key（不要复用本地 key）：
+首次上线时，先创建补全队列，再在 Worker 部署完成后、开始使用连接器之前，写入生产凭据加密 key（不要复用本地 key）：
 
 ```bash
+pnpm --filter worker exec wrangler queues create case-enrich
 pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY
 # 粘贴 64 位 hex 或 44 位 base64 的 32 字节 key
 ```
@@ -237,7 +312,7 @@ pnpm --filter worker run deploy
 2. `pnpm --filter web build` —— 构建前端，产物由 `ASSETS` binding 一并上传；
 3. `wrangler deploy` —— 发布 Worker 与静态资源。
 
-手动执行上述三条命令效果相同。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id，并已 `wrangler login`（CI 中则使用 API token）。`wrangler deploy` 会同时注册 `[triggers] crons = ["23 * * * *"]` 的快照保留定时任务。
+手动执行上述三条命令效果相同。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id、`case-enrich` 队列已创建，并已 `wrangler login`（CI 中则使用 API token）。`wrangler deploy` 会同时注册 `[triggers] crons = ["23 * * * *"]` 的快照保留定时任务与 `case-enrich` 的队列消费者。
 
 > `CREDENTIAL_KEY` 轮换不会自动重加密既有连接器。轮换后旧 `authConfig` 无法解密，连接器列表/测试会返回 `503 encryption_not_configured`，因此设置页也无法正常加载列表；轮换前应规划好重新录入凭据（或按已有 id 通过 `connector.update` 重新保存），不要在未备份凭据的情况下直接轮换。
 
@@ -247,6 +322,7 @@ pnpm --filter worker run deploy
 | --- | --- | --- | --- |
 | D1 数据库 | `DB` / `caseloop-db` | 业务数据（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create caseloop-db` |
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
+| Queue | `CASE_ENRICH` / `case-enrich` | 补全 Agent 消息（`case.create` 生产，消费者异步抓快照） | `wrangler queues create case-enrich` |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
 | Cron Trigger | `23 * * * *` | 快照保留清理（每分组保留 10 份） | `wrangler.toml` 的 `[triggers]`，部署时自动注册 |
 | Secret | `CREDENTIAL_KEY` | AES-256-GCM 加密连接器凭据 | `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY` |
@@ -274,23 +350,38 @@ pnpm --filter ./packages/mcp build                             # MCP 产物 (dis
 pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker 打包与 bindings
 ```
 
-## 本地端到端走查（M2 验收）
+## 本地端到端走查（M3 验收）
 
-按顺序走一遍可以覆盖 M2 的全部主路径：
+按顺序走一遍可以覆盖 M3 的被动上报、补全 Agent、trust 与 scopes 主路径（实际命令与输出摘要见 [docs/2026-12-05-m3-walkthrough.md](docs/2026-12-05-m3-walkthrough.md)）：
 
-1. 启动 `pnpm --filter worker dev` 与 `pnpm --filter web dev`，打开 <http://localhost:5173>。
-2. `/setup` 创建首个管理员；在「访问令牌」页创建 token，复制只显示一次的 `cl_...`。
-3. 「连接器」页新建一个 Generic REST 连接器：点 preset 预填，填 endpoint（任意返回 JSON 的搜索接口），保存后点「测试」，应看到 `ok`、条目数与样本。没有外部搜索源时，可用任意返回 `{"data":[{"id":"sku-1","title":"..."}]}` 的本地 HTTP stub。
-4. 「台账」页新建 case；用相同 query 再建一次应提示去重并返回同一 case。进入详情页连续 capture 两次快照，第二份应显示 diff（added / removed / rankChanged）。
-5. 先迁移 `new → triaged`，提交归因并确认 → `attributed`（`new` 状态下不能确认归因，确认按钮会被禁用），再依次迁移 `attributed → fixing → pending_regression → closed → reopened → triaged`；另测试「拒绝已确认归因」回到 `triaged`，以及非法迁移返回 `409 invalid_transition`。
-6. 按上文构建并配置 MCP，调用 `cl_case_list`（可带 `status` 参数），确认返回台账数据；再用 `status` / `severity` 过滤验证 `case.list`。
+1. 启动 `pnpm --filter worker dev` 与 `pnpm --filter web dev`，打开 <http://localhost:5173>；`/setup` 创建首个管理员。
+2. 「连接器」页新建一个 Generic REST 连接器（没有外部搜索源时可用返回 `{"data":[{"id":"sku-1","title":"..."}]}` 的本地 stub），保存后点「测试」应看到 `ok`、条目数与样本。补全 Agent 会使用租户最早创建的连接器。
+3. 「访问令牌」页创建两个 token：一个不限 scopes（用于 webhook），一个 scopes 填 `case.*`（用于验证 scope/trust）。
+4. 打开 `/report` 提交一个 query。创建成功后跳转详情页；几秒内刷新，时间线应出现 `snapshot`（`trigger: "enrichment"`）与 `evidence`（`type: "enrichment"`，含 `itemCount`）事件。没有连接器时应出现 `type: "enrichment_failed"` 事件。
+5. 用 webhook 再上报一个 query：
+
+   ```bash
+   curl -X POST http://localhost:8787/api/webhooks/report \
+     -H "authorization: Bearer cl_<token>" \
+     -H 'content-type: application/json' \
+     -d '{"query":"蓝牙耳机 延迟","severity":"high"}'
+   # → 201 {"caseId":"..."}
+   ```
+
+   进入该 case 详情，`source` 应为 `webhook`，补全事件与步骤 4 一致。
+
+6. 用 `case.*` scoped token 调 `connector.create` → 应返回 `403 token_scope_denied`；调 `case.list` 应成功。
+7. 用同一 scoped token 对一个已迁移到 `triaged`、已有归因提案的 case 调 `case.confirmAttribution` → 默认应返回 `403 trust_requires_human`。在 `/admin/trust` 把 `case.confirmAttribution` 切到 `auto` 后重试 → 成功并进入 `attributed`；切回 `confirm` 后再次确认会被拒绝。
+8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回 24 个动作的默认值与当前覆盖状态。
 
 ## 已知限制
 
-- **重置密码不会吊销已登录会话**：`member.resetPassword` 只更新密码哈希，现有会话最多仍可存活 7 天（会话 TTL）。M2 未实现按用户的 session versioning，留待后续里程碑。
-- **回归验证动作在 M6**：状态机已包含 `pending_regression → fixing` 的边，`case.transition` 可手动操作；自动回归执行与判定不在 M2。
-- **连接器删除暂无 UI 入口**：`connector.delete` 动作已可用，设置页只提供新建/编辑/测试；删除按钮留待 M3。
-- **Webhook 入站、巡检、Agent 自动归因/回归属于 M3–M6**：M2 提供人工动作、状态机、连接器、快照与 MCP 通道。
+- **重置密码不会吊销已登录会话**：`member.resetPassword` 只更新密码哈希，现有会话最多仍可存活 7 天（会话 TTL）。尚未实现按用户的 session versioning，留待后续里程碑。
+- **M3 补全 Agent 不调用 LLM**：只重放 query 抓取快照并写入证据事件，不做自动归因；LLM 补全/归因属于 M4/M5。
+- **补全只选一个连接器**：消费者固定使用租户最早创建的连接器（`ORDER BY createdAt ASC LIMIT 1`），不做多连接器编排。
+- **上报后的快照是异步的**：`/report` 创建成功后立即跳转详情页，补全事件可能在几秒后才出现；无连接器时时间线记录 `enrichment_failed`，不会重试。
+- **Webhook 没有独立 token 类型**：复用 Bearer API token 与 scopes/trust，而不是另建一套 webhook 凭证。
+- **回归验证与巡检在后续里程碑**：状态机已包含 `pending_regression → fixing` 的边，`case.transition` 可手动操作；自动回归执行与巡检不在 M3。
 
 ## 与 QueryJudge 的关系
 
