@@ -47,8 +47,13 @@ export async function verifyPassword(
   hash: string,
   password: string,
 ): Promise<boolean> {
-  await ensureWASM();
-  return argon2Verify({ hash, password });
+  try {
+    await ensureWASM();
+    return await argon2Verify({ hash, password });
+  } catch {
+    // Fail closed: a malformed/corrupt stored hash must deny, not reject.
+    return false;
+  }
 }
 
 export function generateToken(): string {
