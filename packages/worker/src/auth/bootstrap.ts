@@ -44,6 +44,7 @@ export async function bootstrapTenant(
 ): Promise<BootstrapResult> {
   const tenantId = crypto.randomUUID();
   const userId = crypto.randomUUID();
+  const email = input.email.trim().toLowerCase();
   const passwordHash = await hashPassword(input.password);
 
   try {
@@ -55,7 +56,7 @@ export async function bootstrapTenant(
       }),
       db.insert(users).values({
         id: userId,
-        email: input.email,
+        email,
         name: input.name,
         passwordHash,
       }),

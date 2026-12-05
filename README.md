@@ -146,6 +146,10 @@ pnpm --filter web build                                        # 前端产物
 pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker 打包与 bindings
 ```
 
+## 已知限制 / M2 要求
+
+- **重置密码不会吊销已登录会话**：`member.resetPassword` 只更新密码哈希，现有会话最多仍可存活 7 天（会话 TTL）。M2 将引入按用户的 session versioning，使密码重置立即失效所有已签发会话。
+
 ## 与 QueryJudge 的关系
 
 SearchBadcase 是 QueryJudge（搜索相关性测评系统，本仓库同一工作区中的 `../RelevanceEvaluation`）的姊妹项目，两者互补而非替代：

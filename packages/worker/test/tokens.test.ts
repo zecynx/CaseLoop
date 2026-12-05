@@ -209,6 +209,21 @@ describe("token actions via HTTP bridge", () => {
     expect(await db.select().from(apiTokens)).toHaveLength(20);
   });
 
+  it("malformed JSON body → 400 invalid_params, not 500", async () => {
+    const cookie = await registerAndGetCookie();
+
+    const response = await SELF.fetch(
+      "https://example.com/api/actions/token.list",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: "this is not json",
+      },
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_params" });
+  });
+
   it("unknown action → 404 unknown_action; bad input → 400 invalid_params", async () => {
     const cookie = await registerAndGetCookie();
 

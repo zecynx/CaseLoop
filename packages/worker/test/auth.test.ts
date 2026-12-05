@@ -208,6 +208,55 @@ describe("auth", () => {
     expect(await me.json()).toEqual({ error: "unauthorized" });
   });
 
+  it("disabled user's bearer token is rejected immediately", async () => {
+    await register("A", "a@example.com");
+    const [user] = await db.select().from(users);
+    const [membership] = await db.select().from(memberships);
+
+    const plaintext = `sb_${"c".repeat(64)}`;
+    await db.insert(apiTokens).values({
+      id: crypto.randomUUID(),
+      tenantId: membership.tenantId,
+      userId: user.id,
+      name: "test",
+      prefix: plaintext.slice(0, 10),
+      tokenHash: await hashApiToken(plaintext),
+    });
+
+    const before = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { authorization: `Bearer ${plaintext}` },
+    });
+    expect(before.status).toBe(200);
+
+    await db
+      .update(users)
+      .set({ status: "disabled" })
+      .where(eq(users.id, user.id));
+
+    // The token row itself is untouched; requireAuth's user-status check must
+    // invalidate it immediately, exactly like the session branch.
+    const rejected = await SELF.fetch("https://example.com/api/auth/me", {
+      headers: { authorization: `Bearer ${plaintext}` },
+    });
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toEqual({ error: "unauthorized" });
+  });
+
+  it("register normalizes email case; login with lowercase succeeds", async () => {
+    const { response } = await register("A", "Admin@X.com");
+    expect(response.status).toBe(200);
+
+    const [user] = await db.select().from(users);
+    expect(user.email).toBe("admin@x.com");
+
+    const ok = await postJson("/api/auth/login", {
+      email: "admin@x.com",
+      password,
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ok: true });
+  });
+
   it("logout clears cookie and destroys session", async () => {
     const { response, cookie } = await register("A", "a@example.com");
     const token = sessionTokenOf(response);

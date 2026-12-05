@@ -21,11 +21,20 @@ actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {
   }
 
   try {
+    // A malformed body is a client error, not an internal one: map the
+    // SyntaxError to the bridge's 400 invalid_params envelope.
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      throw new ActionError(400, "invalid_params");
+    }
+
     const output = await dispatchAction(
       { db: createDb(c.env), kv: c.env.SESSIONS },
       actor,
       c.req.param("name"),
-      await c.req.json(),
+      body,
     );
     return c.json(output);
   } catch (error) {

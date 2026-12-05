@@ -7,6 +7,7 @@ import {
 } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { dispatchAction, type Actor } from "../src/actions";
 import { verifyPassword } from "../src/auth/crypto";
 import { createDb } from "../src/db/client";
 import {
@@ -292,6 +293,59 @@ describe("member actions", () => {
     expect((await login(invited.email, invited.initialPassword)).status).toBe(
       401,
     );
+  });
+
+  it("member.disable rejects self-disable → 409 cannot_disable_self", async () => {
+    const adminCookie = await registerAdmin();
+    const [admin] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+
+    const response = await action(
+      "member.disable",
+      { id: admin.id },
+      adminCookie,
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "cannot_disable_self" });
+
+    const [row] = await db.select().from(users).where(eq(users.id, admin.id));
+    expect(row.status).toBe("active");
+  });
+
+  it("member.disable rejects the last active tenant_admin → 409 cannot_disable_last_admin", async () => {
+    await registerAdmin();
+    const [admin] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    const [membership] = await db
+      .select()
+      .from(memberships)
+      .where(eq(memberships.userId, admin.id));
+
+    // A separate acting admin (not the target) so the self-guard does not fire;
+    // the target is nonetheless the only active tenant_admin in the tenant.
+    const actor: Actor = {
+      type: "user",
+      userId: "another-admin",
+      tenantId: membership.tenantId,
+      role: "tenant_admin",
+      authMethod: "session",
+    };
+
+    await expect(
+      dispatchAction({ db, kv: testEnv.SESSIONS }, actor, "member.disable", {
+        id: admin.id,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "cannot_disable_last_admin",
+    });
+
+    const [row] = await db.select().from(users).where(eq(users.id, admin.id));
+    expect(row.status).toBe("active");
   });
 
   it("resetPassword on unknown id → 404 not_found; cross-tenant ids → 404", async () => {

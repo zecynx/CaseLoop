@@ -66,7 +66,9 @@ authRoutes.post(
 
 authRoutes.post("/login", zValidator("json", credentialsSchema), async (c) => {
   const db = createDb(c.env);
-  const { email, password } = c.req.valid("json");
+  const { password } = c.req.valid("json");
+  // Emails are stored lowercase; login must match the normalized form.
+  const email = c.req.valid("json").email.trim().toLowerCase();
 
   const [user] = await db
     .select()

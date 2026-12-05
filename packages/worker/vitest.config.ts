@@ -13,6 +13,9 @@ export default defineConfig(async () => {
   );
 
   return {
+    // Argon2 hashing is deliberately expensive; the 5s default is too tight
+    // for auth-heavy suites under the workers pool.
+    test: { testTimeout: 30_000 },
     plugins: [
       cloudflareTest({
         // Tests must never open a remote proxy session to Cloudflare.

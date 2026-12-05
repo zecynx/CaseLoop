@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, api } from "../../api/client";
+import { useAuthStore } from "../../stores/auth";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
@@ -36,7 +37,9 @@ interface Secret {
 }
 
 const { t, locale } = useI18n();
+const auth = useAuthStore();
 
+const currentUserId = computed(() => auth.user?.id ?? null);
 const members = ref<Member[]>([]);
 const loading = ref(false);
 const errorKey = ref<string | null>(null);
@@ -280,7 +283,11 @@ onMounted(loadMembers);
           </UiButton>
           <UiButton
             variant="danger"
-            :disabled="busyId === row.id || row.status === 'disabled'"
+            :disabled="
+              busyId === row.id ||
+              row.status === 'disabled' ||
+              row.id === currentUserId
+            "
             @click="disableMember(row)"
           >
             {{ t("page.members.disable") }}

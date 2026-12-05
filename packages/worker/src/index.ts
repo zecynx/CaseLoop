@@ -60,4 +60,18 @@ app.route("/api/actions", actionRoutes);
 app.route("/api/audit-logs", auditRoutes);
 
 export { app };
-export default { fetch: app.fetch } satisfies ExportedHandler<Env>;
+
+/**
+ * With Workers Static Assets, the Worker runs first for every request; assets
+ * are only served when we explicitly delegate to `env.ASSETS.fetch`. The Hono
+ * app owns `/api/*`; everything else (the built SPA and its fallback) is an
+ * asset request.
+ */
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (new URL(request.url).pathname.startsWith("/api/")) {
+      return app.fetch(request, env, ctx);
+    }
+    return env.ASSETS.fetch(request);
+  },
+} satisfies ExportedHandler<Env>;

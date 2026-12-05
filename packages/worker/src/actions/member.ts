@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
 import { isUniqueViolation } from "../db/errors";
@@ -60,6 +60,7 @@ export const inviteMemberAction = defineAction<
   },
   handler: async (ctx, input) => {
     const id = crypto.randomUUID();
+    const email = input.email.trim().toLowerCase();
     const initialPassword = generateToken().slice(0, 12);
     const passwordHash = await hashPassword(initialPassword);
 
@@ -69,7 +70,7 @@ export const inviteMemberAction = defineAction<
       await ctx.db.batch([
         ctx.db.insert(users).values({
           id,
-          email: input.email,
+          email,
           name: input.name,
           passwordHash,
         }),
@@ -90,7 +91,7 @@ export const inviteMemberAction = defineAction<
     // The plaintext initial password is returned exactly once.
     return {
       id,
-      email: input.email,
+      email,
       name: input.name,
       role: input.role,
       initialPassword,
@@ -170,6 +171,42 @@ export const disableMemberAction = defineAction<
   trustDefault: "confirm",
   audit: { entity: "user" },
   handler: async (ctx, input) => {
+    // An admin disabling themselves is always a mistake (and would lock them
+    // out of the tenant they are administering).
+    if (input.id === ctx.actor.userId) {
+      throw new ActionError(409, "cannot_disable_self");
+    }
+
+    // Never let the last remaining active tenant_admin be disabled. Count only
+    // active admins, and only guard when the target is one of them.
+    const [target] = await ctx.db
+      .select({ role: memberships.role, status: users.status })
+      .from(memberships)
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(
+        and(
+          eq(memberships.tenantId, ctx.actor.tenantId),
+          eq(memberships.userId, input.id),
+        ),
+      )
+      .limit(1);
+    if (target?.role === "tenant_admin" && target.status === "active") {
+      const [admins] = await ctx.db
+        .select({ count: sql<number>`count(*)` })
+        .from(memberships)
+        .innerJoin(users, eq(users.id, memberships.userId))
+        .where(
+          and(
+            eq(memberships.tenantId, ctx.actor.tenantId),
+            eq(memberships.role, "tenant_admin"),
+            eq(users.status, "active"),
+          ),
+        );
+      if ((admins?.count ?? 0) === 1) {
+        throw new ActionError(409, "cannot_disable_last_admin");
+      }
+    }
+
     // KV sessions cannot be enumerated per user, so this action only flips
     // users.status. requireAuth re-checks users.status on every request, which
     // makes the disable effective immediately for live session cookies.
