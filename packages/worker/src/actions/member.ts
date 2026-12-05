@@ -1,6 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
+import { isUniqueViolation } from "../db/errors";
 import { memberships, users, type MembershipRole } from "../db/schema";
 import { ActionError, defineAction, type Permission } from "./types";
 
@@ -37,33 +38,6 @@ export interface MemberSummary {
   role: MembershipRole;
   status: "active" | "disabled";
   createdAt: Date;
-}
-
-/** Collect messages from an error and its nested causes (D1 wraps errors). */
-function errorMessages(error: unknown): string {
-  const messages: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-
-  while (current !== undefined && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error) {
-      messages.push(current.message);
-      current = (current as { cause?: unknown }).cause;
-    } else if (typeof current === "object") {
-      const record = current as { message?: unknown; cause?: unknown };
-      if (typeof record.message === "string") messages.push(record.message);
-      current = record.cause;
-    } else {
-      messages.push(String(current));
-      break;
-    }
-  }
-  return messages.join(" | ");
-}
-
-function isEmailTaken(error: unknown): boolean {
-  return /UNIQUE constraint failed:\s*users\.email/i.test(errorMessages(error));
 }
 
 /**
@@ -107,7 +81,7 @@ export const inviteMemberAction = defineAction<
         }),
       ]);
     } catch (error) {
-      if (isEmailTaken(error)) {
+      if (isUniqueViolation(error, "users.email")) {
         throw new ActionError(409, "email_taken");
       }
       throw error;

@@ -1,5 +1,6 @@
 import { ActionError } from "../actions/types";
 import type { DrizzleDb } from "../db/client";
+import { isUniqueViolation } from "../db/errors";
 import { memberships, setupState, tenants, users } from "../db/schema";
 import { hashPassword } from "./crypto";
 
@@ -22,36 +23,12 @@ export interface BootstrapResult {
   tenantId: string;
 }
 
-/** Collect messages from an error and its nested causes (D1 wraps errors). */
-function errorMessages(error: unknown): string {
-  const messages: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-
-  while (current !== undefined && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error) {
-      messages.push(current.message);
-      current = (current as { cause?: unknown }).cause;
-    } else if (typeof current === "object") {
-      const record = current as { message?: unknown; cause?: unknown };
-      if (typeof record.message === "string") messages.push(record.message);
-      current = record.cause;
-    } else {
-      messages.push(String(current));
-      break;
-    }
-  }
-  return messages.join(" | ");
-}
-
 /** Map a UNIQUE violation to its domain error; rethrow anything else. */
 function rethrowMapped(error: unknown): never {
-  const message = errorMessages(error);
-  if (/UNIQUE constraint failed:\s*setup_state/i.test(message)) {
+  if (isUniqueViolation(error, "setup_state")) {
     throw new ActionError(409, "bootstrap_conflict");
   }
-  if (/UNIQUE constraint failed:\s*users\.email/i.test(message)) {
+  if (isUniqueViolation(error, "users.email")) {
     throw new ActionError(409, "email_taken");
   }
   throw error;
