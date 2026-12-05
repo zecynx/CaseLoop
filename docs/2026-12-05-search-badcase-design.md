@@ -1,11 +1,11 @@
-# SearchBadcase · 搜索 Badcase 闭环平台 — 设计文档
+# CaseLoop · 搜索 Badcase 闭环平台 — 设计文档
 
 日期：2026-12-05
 状态：待批准
 
 ## 意图与 Why
 
-电商搜索团队的核心工作链路是"发现问题 → 归因 → 修复 → 验证"。姊妹项目 QueryJudge（../RelevanceEvaluation）已经覆盖了"评估/发现问题"中的整体测评环节（双人盲评、仲裁、LLM 裁判、NDCG 指标回归），回答"整体好不好"。SearchBadcase 回答另一半问题："这几个具体的 badcase 修没修好、为什么坏、会不会复发。"
+电商搜索团队的核心工作链路是"发现问题 → 归因 → 修复 → 验证"。姊妹项目 QueryJudge（../RelevanceEvaluation）已经覆盖了"评估/发现问题"中的整体测评环节（双人盲评、仲裁、LLM 裁判、NDCG 指标回归），回答"整体好不好"。CaseLoop 回答另一半问题："这几个具体的 badcase 修没修好、为什么坏、会不会复发。"
 
 今天搜索团队的 badcase 散落在 IM 群截图、客服工单、运营表格里，靠人肉跟进：没有状态机、没有结构化归因、没有回归验证，"上周修了这周又坏"是常态。这是一个高频、真实、几乎没有好工具的痛点。
 
@@ -108,7 +108,7 @@ M1 脚手架 + 命令层骨架 + 认证/token + 审计；M2 Case 模型 + 状态
 
 ## 留给 Builder 的
 
-- 产品显示名与品牌（仓库名 SearchBadcase；显示名 builder 可提议）。
+- 产品显示名与品牌（仓库名 CaseLoop；显示名已定案：CaseLoop）。
 - 动作层的具体 REST 路由形态（动作风格 vs RESTful 映射）。
 - UI 组件层的具体取舍（参考 QueryJudge v2 风格，独立实现）。
 - playbook 各诊断步骤的具体实现细节与默认配置。

@@ -1,6 +1,6 @@
 export default {
   layout: {
-    appName: "SearchBadcase",
+    appName: "CaseLoop",
     nav: {
       title: "导航",
       home: "概览",
@@ -54,7 +54,7 @@ export default {
   page: {
     setup: {
       title: "初始化实例",
-      subtitle: "创建第一个租户管理员账号，完成 SearchBadcase 初始化。",
+      subtitle: "创建第一个租户管理员账号，完成 CaseLoop 初始化。",
       name: "姓名",
       namePlaceholder: "你的姓名",
       email: "邮箱",
@@ -75,7 +75,7 @@ export default {
     },
     login: {
       title: "登录",
-      subtitle: "使用管理员或成员账号登录 SearchBadcase。",
+      subtitle: "使用管理员或成员账号登录 CaseLoop。",
       email: "邮箱",
       emailPlaceholder: "you{'@'}example.com",
       password: "密码",

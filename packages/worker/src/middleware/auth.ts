@@ -16,7 +16,7 @@ import {
 } from "../db/schema";
 import type { Env } from "../env";
 
-export const SESSION_COOKIE = "sb_session";
+export const SESSION_COOKIE = "cl_session";
 
 /** Throttle token `last_used_at` writes to once per hour (KV/D1 write budget). */
 const LAST_USED_WRITE_INTERVAL_MS = 3_600_000;

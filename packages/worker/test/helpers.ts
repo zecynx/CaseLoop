@@ -11,7 +11,7 @@ function setCookiesOf(res: Response): string[] {
   return values;
 }
 
-/** The full `sb_session=...` Set-Cookie header (attributes included). */
+/** The full `cl_session=...` Set-Cookie header (attributes included). */
 export function sessionSetCookieOf(res: Response): string {
   const cookie = setCookiesOf(res).find((value) =>
     value.startsWith(`${SESSION_COOKIE}=`),
@@ -22,7 +22,7 @@ export function sessionSetCookieOf(res: Response): string {
   return cookie;
 }
 
-/** The `sb_session=<token>` cookie pair, ready to send in a Cookie header. */
+/** The `cl_session=<token>` cookie pair, ready to send in a Cookie header. */
 export function sessionCookieOf(res: Response): string {
   return sessionSetCookieOf(res).split(";")[0];
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Production deploy pipeline for SearchBadcase.
+# Production deploy pipeline for CaseLoop.
 #
 # Order is deliberate: apply remote D1 migrations BEFORE deploying the new
 # worker code, so schema and code ship together. The web bundle is built in
