@@ -328,6 +328,11 @@ export async function dispatchAction(
 ): Promise<unknown>;
 
 // src/audit/log.ts
+// 注意（M1 实施裁决修订）：dispatch 成功路径 **await** 审计写入——Workers runtime 中
+// 未 await 的 promise 可能在响应结束后被终止，审计会丢失。写入仍失败吞掉
+// （catch + console.error，绝不传播），代价为每命令一次 D1 写往返延迟，可忽略。
+// auditLog 导出为 fire-and-forget 便捷形式，供非 dispatch 调用点使用；
+// dispatch 内部 await 同一底层 writeAuditLog。
 export function auditLog(db: DrizzleDb, entry: {
   tenantId: string; userId: string | null; action: string;
   entity: string; entityId?: string | null; detail?: unknown;
