@@ -34,6 +34,7 @@ import {
   listTokensAction,
   revokeTokenAction,
 } from "./token";
+import { listTrustAction, setTrustAction } from "./trust";
 import { registerAction } from "./registry";
 
 registerAction(createTokenAction);
@@ -58,6 +59,8 @@ registerAction(testConnectorAction);
 registerAction(captureSnapshotAction);
 registerAction(listSnapshotsAction);
 registerAction(getSnapshotAction);
+registerAction(listTrustAction);
+registerAction(setTrustAction);
 
 export * from "./types";
 export * from "./registry";
