@@ -7,6 +7,7 @@ import type { AppEnv } from "./middleware/auth";
 import { actionRoutes } from "./routes/actions";
 import { auditRoutes } from "./routes/audit";
 import { authRoutes, setupRoutes } from "./routes/auth";
+import { webhookRoutes } from "./routes/webhooks";
 
 const app = new Hono<AppEnv>();
 
@@ -59,6 +60,7 @@ app.get("/api/health", (c) => c.json({ ok: true }));
 app.route("/api/auth", authRoutes);
 app.route("/api/setup", setupRoutes);
 app.route("/api/actions", actionRoutes);
+app.route("/api/webhooks", webhookRoutes);
 app.route("/api/audit-logs", auditRoutes);
 
 export { app };
