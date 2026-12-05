@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { dispatchAction } from "../actions";
+import { z } from "zod";
+import { dispatchAction, listActions } from "../actions";
 import { ActionError } from "../actions/types";
 import { createDb } from "../db/client";
 import { requireAuth, type AppEnv } from "../middleware/auth";
@@ -13,6 +14,24 @@ function isActionError(error: unknown): error is ActionError {
 }
 
 export const actionRoutes = new Hono<AppEnv>();
+
+/**
+ * Machine-readable action catalog for the MCP bridge. Any authenticated actor
+ * may read it; authorization still happens when the action is dispatched.
+ * `io: "input"` keeps defaulted fields optional, matching what callers send.
+ */
+actionRoutes.get("/meta", requireAuth, (c) => {
+  const actions = listActions().map(
+    ({ name, description, input, permission, trustDefault }) => ({
+      name,
+      description,
+      inputJsonSchema: z.toJSONSchema(input, { io: "input" }),
+      permission,
+      trustDefault,
+    }),
+  );
+  return c.json({ actions });
+});
 
 actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {
   const actor = c.get("actor");
