@@ -5,6 +5,9 @@ import {
   type RouteLocationRaw,
 } from "vue-router";
 import AppLayout from "./layouts/AppLayout.vue";
+import AuditPage from "./pages/admin/AuditPage.vue";
+import MembersPage from "./pages/admin/MembersPage.vue";
+import TokensPage from "./pages/admin/TokensPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
@@ -15,9 +18,24 @@ export const routes = [
     path: "/",
     name: "home",
     component: AppLayout,
-    // Authenticated pages render inside the shell. Task 11 mounts the admin
-    // pages here (members, tokens, audit).
-    children: [],
+    // Route records are static so AppLayout's nav computed can resolve them.
+    children: [
+      {
+        path: "admin/members",
+        name: "admin-members",
+        component: MembersPage,
+      },
+      {
+        path: "admin/tokens",
+        name: "admin-tokens",
+        component: TokensPage,
+      },
+      {
+        path: "admin/audit",
+        name: "admin-audit",
+        component: AuditPage,
+      },
+    ],
   },
   { path: "/login", name: "login", component: LoginPage },
   { path: "/setup", name: "setup", component: SetupPage },
