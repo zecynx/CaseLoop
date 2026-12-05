@@ -13,6 +13,11 @@ const createdAt = () =>
     .notNull()
     .default(sql`(unixepoch())`);
 
+const updatedAt = () =>
+  integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .default(sql`(unixepoch())`);
+
 export const tenants = sqliteTable("tenants", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -83,3 +88,142 @@ export const auditLogs = sqliteTable(
     index("audit_logs_tenant_id_created_at_idx").on(t.tenantId, t.createdAt),
   ],
 );
+
+export type CaseSource = "manual" | "webhook" | "patrol";
+export type CaseStatus =
+  | "new"
+  | "triaged"
+  | "attributed"
+  | "fixing"
+  | "pending_regression"
+  | "closed"
+  | "reopened";
+export type CaseSeverity = "low" | "medium" | "high" | "critical";
+
+export const cases = sqliteTable(
+  "cases",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    query: text("query").notNull(),
+    title: text("title"),
+    description: text("description"),
+    source: text("source", { enum: ["manual", "webhook", "patrol"] }).notNull(),
+    status: text("status", {
+      enum: [
+        "new",
+        "triaged",
+        "attributed",
+        "fixing",
+        "pending_regression",
+        "closed",
+        "reopened",
+      ],
+    })
+      .notNull()
+      .default("new"),
+    severity: text("severity", {
+      enum: ["low", "medium", "high", "critical"],
+    })
+      .notNull()
+      .default("medium"),
+    assigneeId: text("assignee_id"),
+    currentAttributionId: text("current_attribution_id"),
+    recurrenceCount: integer("recurrence_count").notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("cases_tenant_status_idx").on(t.tenantId, t.status),
+    index("cases_tenant_query_idx").on(t.tenantId, t.query),
+  ],
+);
+
+export const caseEvents = sqliteTable(
+  "case_events",
+  {
+    id: text("id").primaryKey(),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => cases.id),
+    actorType: text("actor_type", { enum: ["user", "token", "system"] }).notNull(),
+    actorId: text("actor_id"),
+    kind: text("kind", {
+      enum: ["transition", "attribution", "evidence", "snapshot", "note"],
+    }).notNull(),
+    fromStatus: text("from_status"),
+    toStatus: text("to_status"),
+    payload: text("payload"), // JSON
+    createdAt: createdAt(),
+  },
+  (t) => [index("case_events_case_created_idx").on(t.caseId, t.createdAt)],
+);
+
+export type AttributionCategory =
+  | "分词"
+  | "同义词"
+  | "召回"
+  | "排序"
+  | "数据"
+  | "前端"
+  | "其他";
+
+export const attributions = sqliteTable(
+  "attributions",
+  {
+    id: text("id").primaryKey(),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => cases.id),
+    category: text("category", {
+      enum: ["分词", "同义词", "召回", "排序", "数据", "前端", "其他"],
+    }).notNull(),
+    hypothesis: text("hypothesis").notNull(),
+    confidence: integer("confidence"), // 0-100，可空（人类归因）
+    evidence: text("evidence"), // JSON 数组
+    status: text("status", { enum: ["proposed", "confirmed", "rejected"] })
+      .notNull()
+      .default("proposed"),
+    proposedBy: text("proposed_by", { enum: ["human", "agent"] }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("attributions_case_idx").on(t.caseId)],
+);
+
+export const snapshots = sqliteTable(
+  "snapshots",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    caseId: text("case_id").references(() => cases.id),
+    connectorId: text("connector_id").notNull(),
+    query: text("query").notNull(),
+    items: text("items").notNull(), // normalized JSON 数组
+    rawJson: text("raw_json"), // 截断存储
+    truncated: integer("truncated", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    diffSummary: text("diff_summary"), // vs 同 case+connector 前一快照，首个为 null
+    trigger: text("trigger", {
+      enum: ["manual", "enrichment", "patrol", "regression"],
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("snapshots_tenant_case_idx").on(t.tenantId, t.caseId),
+    index("snapshots_tenant_created_idx").on(t.tenantId, t.createdAt),
+  ],
+);
+
+export const searchConnectors = sqliteTable("search_connectors", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull(),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["generic", "elasticsearch", "solr"] }).notNull(),
+  endpoint: text("endpoint").notNull(),
+  authConfig: text("auth_config").notNull(), // enc:v1:… 加密 JSON
+  requestTpl: text("request_tpl").notNull(),
+  responseMap: text("response_map").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
