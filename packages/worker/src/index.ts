@@ -63,8 +63,13 @@ app.route("/api/audit-logs", auditRoutes);
 
 export { app };
 
-/** The only cron M2 registers; unknown crons are ignored silently. */
-export const SNAPSHOT_RETENTION_CRON = "23 * * * *";
+/**
+ * The only cron M2 registers; unknown crons are ignored silently.
+ * Kept module-local: in the Workers module format every named export is
+ * treated as an entrypoint, and exporting a string makes `wrangler dev` fail
+ * at startup ("the provided value is not of type 'function or ExportedHandler'").
+ */
+const SNAPSHOT_RETENTION_CRON = "23 * * * *";
 
 export function handleScheduled(
   event: ScheduledController,
