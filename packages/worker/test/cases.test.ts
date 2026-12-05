@@ -167,6 +167,41 @@ describe("case actions", () => {
     expect(triaged.status).toBe("triaged");
   });
 
+  it("closed → reopened increments recurrenceCount", async () => {
+    const actor = makeActor(actorTenant);
+    const created = await createCase(actor, { query: "recurring bug" });
+
+    const closePath = [
+      "triaged",
+      "attributed",
+      "fixing",
+      "pending_regression",
+      "closed",
+    ] as const;
+    for (const to of closePath) {
+      await transition(actor, created.id, to);
+    }
+    expect((await getCase(actor, created.id)).recurrenceCount).toBe(0);
+
+    const reopened = await transition(actor, created.id, "reopened");
+    expect(reopened.recurrenceCount).toBe(1);
+    expect((await getCase(actor, created.id)).recurrenceCount).toBe(1);
+
+    // A second closed → reopened cycle accumulates.
+    for (const to of [
+      "triaged",
+      "attributed",
+      "fixing",
+      "pending_regression",
+      "closed",
+    ] as const) {
+      await transition(actor, created.id, to);
+    }
+    const reopenedAgain = await transition(actor, created.id, "reopened");
+    expect(reopenedAgain.recurrenceCount).toBe(2);
+    expect((await getCase(actor, created.id)).recurrenceCount).toBe(2);
+  });
+
   it("every transition writes a timeline event with actor", async () => {
     const actor = makeActor(actorTenant, "member", "actor-42");
     const created = await createCase(actor, { query: "timeline query" });

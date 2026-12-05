@@ -335,11 +335,22 @@ export const transitionCaseAction = defineAction<
       throw error;
     }
 
+    // closed → reopened is a recurrence (复发): the bug came back. The
+    // increment rides along with the status update and timeline event.
+    const isRecurrence = row.status === "closed" && input.to === "reopened";
+    const recurrenceCount = isRecurrence
+      ? row.recurrenceCount + 1
+      : row.recurrenceCount;
+
     const now = new Date();
     await ctx.db.batch([
       ctx.db
         .update(cases)
-        .set({ status: input.to, updatedAt: now })
+        .set({
+          status: input.to,
+          ...(isRecurrence ? { recurrenceCount } : {}),
+          updatedAt: now,
+        })
         .where(eq(cases.id, row.id)),
       ctx.db.insert(caseEvents).values({
         id: crypto.randomUUID(),
@@ -352,6 +363,11 @@ export const transitionCaseAction = defineAction<
       }),
     ]);
 
-    return serializeCase({ ...row, status: input.to, updatedAt: now });
+    return serializeCase({
+      ...row,
+      status: input.to,
+      recurrenceCount,
+      updatedAt: now,
+    });
   },
 });
