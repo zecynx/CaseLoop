@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink, useRoute } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import { apiAction } from "../api/actions";
 import { ApiError } from "../api/client";
 import UiBadge from "../ui/UiBadge.vue";
@@ -165,6 +165,7 @@ type SnapshotRow = Record<string, unknown> & {
 
 const { t, locale } = useI18n();
 const route = useRoute();
+const router = useRouter();
 
 const caseId = computed(() => String(route.params.id ?? ""));
 
@@ -206,6 +207,12 @@ const KNOWN_ERRORS = new Set([
   "mapping_error",
   "invalid_config",
 ]);
+
+// One-shot notices handed over by the report page via ?notice=<code>.
+const ROUTE_NOTICES: Record<string, string> = {
+  enrichment_pending: "page.report.notices.enrichmentPending",
+  deduped: "page.report.notices.deduped",
+};
 
 const statusTone: Record<CaseStatus, Tone> = {
   new: "accent",
@@ -659,7 +666,27 @@ function resetForRoute() {
   attributionForm.confidence = "";
 }
 
+async function applyRouteNotice() {
+  const notice = route.query.notice;
+  if (typeof notice !== "string") return;
+
+  const key = ROUTE_NOTICES[notice];
+  if (key !== undefined) {
+    noticeKey.value = key;
+  }
+
+  // One-shot: strip the flag from the URL so a refresh does not repeat it.
+  const query = { ...route.query };
+  delete query.notice;
+  await router.replace({
+    name: "case-detail",
+    params: { id: caseId.value },
+    query,
+  });
+}
+
 onMounted(() => {
+  void applyRouteNotice();
   void loadDetail();
   void loadConnectors();
   void loadSnapshots();

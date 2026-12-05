@@ -5,6 +5,7 @@ export default {
       title: "导航",
       home: "概览",
       cases: "台账",
+      report: "上报",
       connectors: "连接器",
       members: "成员管理",
       tokens: "访问令牌",
@@ -142,6 +143,34 @@ export default {
         not_found: "案件不存在或已被移除。",
         invalid_params: "请检查填写的信息。",
         generic: "操作失败，请稍后重试。",
+      },
+    },
+    report: {
+      title: "上报 Bad Case",
+      subtitle: "提交一条搜索 bad case；补全 Agent 会在后台重放查询并抓取快照。",
+      formTitle: "上报信息",
+      submit: "提交上报",
+      submitting: "正在提交…",
+      hint: "提交后会自动跳转到案件详情；补全结果稍后出现在时间线与快照中。",
+      notices: {
+        enrichmentPending:
+          "补全 Agent 正在重放抓取，稍后在时间线查看 enrichment 事件。",
+        deduped: "已存在未关闭的相同查询案件，已为你打开该案件。",
+      },
+      form: {
+        query: "查询",
+        queryPlaceholder: "例如：无线耳机 降噪",
+        description: "描述",
+        descriptionPlaceholder: "可选，补充用户反馈或复现信息",
+        severity: "严重度",
+        severityUnset: "未指定（默认中）",
+      },
+      errors: {
+        forbidden: "没有权限上报案件。",
+        invalid_params: "请检查填写的信息。",
+        trust_requires_human: "该操作需要人工确认，当前凭据无法自动执行。",
+        token_scope_denied: "当前访问令牌没有执行该操作的权限。",
+        generic: "上报失败，请稍后重试。",
       },
     },
     caseDetail: {

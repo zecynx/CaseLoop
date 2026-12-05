@@ -26,6 +26,12 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["tenant_admin", "member", "viewer"],
   },
   {
+    to: "/report",
+    labelKey: "layout.nav.report",
+    // Viewer is read-only; the worker enforces the same on case.create.
+    roles: ["tenant_admin", "member"],
+  },
+  {
     to: "/admin/connectors",
     labelKey: "layout.nav.connectors",
     roles: ["tenant_admin"],
