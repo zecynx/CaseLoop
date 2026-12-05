@@ -200,6 +200,7 @@ const testQuery = ref("");
 const testRunning = ref(false);
 const testResult = ref<ConnectorTestResult | null>(null);
 const testErrorKey = ref<string | null>(null);
+const deletingId = ref<string | null>(null);
 
 const columns = computed(() => [
   { key: "name", label: t("page.connectors.columns.name") },
@@ -455,6 +456,28 @@ async function runTest() {
   }
 }
 
+async function deleteConnector(connector: Connector) {
+  if (deletingId.value !== null) return;
+  if (
+    !window.confirm(
+      t("page.connectors.confirmDelete", { name: connector.name }),
+    )
+  ) {
+    return;
+  }
+
+  deletingId.value = connector.id;
+  errorKey.value = null;
+  try {
+    await apiAction("connector.delete", { id: connector.id });
+    await loadConnectors();
+  } catch (error) {
+    errorKey.value = errorKeyFor(error);
+  } finally {
+    deletingId.value = null;
+  }
+}
+
 onMounted(loadConnectors);
 </script>
 
@@ -507,6 +530,17 @@ onMounted(loadConnectors);
           </UiButton>
           <UiButton variant="secondary" @click="openTest(row)">
             {{ t("page.connectors.testAction") }}
+          </UiButton>
+          <UiButton
+            variant="danger"
+            :disabled="deletingId !== null"
+            @click="deleteConnector(row)"
+          >
+            {{
+              deletingId === row.id
+                ? t("page.connectors.deleting")
+                : t("page.connectors.deleteAction")
+            }}
           </UiButton>
         </div>
       </template>

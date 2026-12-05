@@ -206,6 +206,7 @@ const KNOWN_ERRORS = new Set([
   "invalid_json",
   "mapping_error",
   "invalid_config",
+  "invalid_connector_config",
 ]);
 
 // One-shot notices handed over by the report page via ?notice=<code>.
@@ -490,7 +491,8 @@ async function loadDetail(showLoading = true) {
     }
   } catch (error) {
     errorKey.value = errorKeyFor(error);
-    caseData.value = null;
+    // Keep the last successfully loaded detail on screen (and in the action
+    // forms); only a first load with no data falls back to the error alert.
   } finally {
     if (showLoading) loading.value = false;
   }

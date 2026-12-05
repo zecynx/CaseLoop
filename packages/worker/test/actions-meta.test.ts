@@ -5,7 +5,8 @@ import {
   SELF,
   type D1Migration,
 } from "cloudflare:test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { createDb } from "../src/db/client";
 import {
   apiTokens,
@@ -16,6 +17,8 @@ import {
   users,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { registerAction } from "../src/actions";
+import { defineAction } from "../src/actions/types";
 import { sessionCookieOf } from "./helpers";
 
 const testEnv = env as unknown as Env;
@@ -148,5 +151,35 @@ describe("actions meta endpoint", () => {
 
     const { actions } = (await response.json()) as ActionMetaResponse;
     expect(actions.map((action) => action.name)).toContain("case.list");
+  });
+
+  it("skips an action whose input cannot be represented as JSON Schema", async () => {
+    const cookie = await registerAndGetCookie();
+    registerAction(
+      defineAction({
+        name: "meta.broken",
+        description: "Custom types cannot be converted.",
+        input: z.custom<unknown>(),
+        permission: { kind: "public" },
+        trustDefault: "auto",
+        audit: { entity: "test" },
+        handler: async () => ({ ok: true }),
+      }),
+    );
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await getMeta({ cookie });
+      expect(response.status).toBe(200);
+
+      const { actions } = (await response.json()) as ActionMetaResponse;
+      const names = actions.map((action) => action.name);
+      expect(names).toContain("case.list");
+      expect(names).not.toContain("meta.broken");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain("meta.broken");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

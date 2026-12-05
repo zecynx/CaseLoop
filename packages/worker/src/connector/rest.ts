@@ -6,8 +6,9 @@
 //      request templates (raw values / URL-path-encoded values).
 //   2. resolvePath    — minimal JSONPath subset for response mapping.
 //   3. fetchSearch    — URL/header/body assembly, 10s-timeout fetch, response
-//      mapping (first-occurrence dedupe, rank = deduped index + 1), and the
-//      raw response text for snapshot storage.
+//      mapping (first-occurrence dedupe, rank = deduped index + 1, then
+//      truncation to `size` unique items), and the raw response text for
+//      snapshot storage.
 //
 // Workers-only: uses fetch, AbortController, URLSearchParams — no Node APIs.
 
@@ -374,7 +375,10 @@ export async function fetchSearch(
     params.append(key, renderTemplate(value, vars));
   }
   if (opts.auth.type === "query") {
-    params.append(opts.auth.name, opts.auth.value);
+    // set (not append): an auth name that collides with a template query param
+    // must replace it, so the credential is never sent twice or shadowed by a
+    // caller-controlled value.
+    params.set(opts.auth.name, opts.auth.value);
   }
   const queryString = params.toString();
   const url = queryString
@@ -475,7 +479,7 @@ export async function fetchSearch(
       const items: NormalizedItem[] = [];
       const seen = new Set<string>();
       let skipped = 0;
-      for (const entry of resolved.slice(0, opts.size)) {
+      for (const entry of resolved) {
         const itemId = toScalar(resolvePath(entry, fields.item_id));
         if (itemId === null || itemId === "") {
           skipped++;
@@ -514,7 +518,10 @@ export async function fetchSearch(
           `connector: skipped ${skipped} item(s) with missing/empty item_id`,
         );
       }
-      return { items, rawJson };
+      // Dedupe across the full result first, then slice: a page of `size`
+      // unique items must not shrink just because the provider repeated ids
+      // inside the first `size` entries.
+      return { items: items.slice(0, opts.size), rawJson };
     } catch (error) {
       if (error instanceof ConnectorError) throw error;
       // Malformed mapping paths throw from resolvePath — report as mapping_error.

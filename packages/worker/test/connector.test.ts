@@ -330,6 +330,24 @@ describe("fetchSearch request assembly", () => {
     expect(url.searchParams.get("pretty")).toBe("true");
     expect(url.searchParams.get("api_key")).toBe("sekret");
 
+    // An auth name colliding with a template query param is replaced, not
+    // appended, so the credential wins and is only sent once.
+    await fetchSearch(
+      fetchFn,
+      baseOpts({
+        requestTpl: {
+          method: "GET",
+          path: "",
+          headers: {},
+          queryParams: { api_key: "template-value", q: "{{query}}" },
+          body: null,
+        },
+        auth: { type: "query", name: "api_key", value: "sekret" },
+      }),
+    );
+    const collision = new URL(calls[1].url);
+    expect(collision.searchParams.getAll("api_key")).toEqual(["sekret"]);
+
     await fetchSearch(
       fetchFn,
       baseOpts({
@@ -337,7 +355,7 @@ describe("fetchSearch request assembly", () => {
       }),
     );
     expect(
-      (calls[1].init.headers as Record<string, string>).Authorization,
+      (calls[2].init.headers as Record<string, string>).Authorization,
     ).toBe("Bearer sekret");
   });
 });
@@ -472,6 +490,17 @@ describe("fetchSearch response mapping", () => {
     );
     const { items } = await fetchSearch(fetchFn, baseOpts({ size: 2 }));
     expect(items.map((item) => item.item_id)).toEqual(["a", "b"]);
+  });
+
+  it("dedupes before slicing so repeats do not shrink a full page", async () => {
+    const { fetchFn } = stubFetch(() =>
+      jsonResponse({
+        items: [{ id: "a" }, { id: "a" }, { id: "b" }, { id: "c" }],
+      }),
+    );
+    const { items } = await fetchSearch(fetchFn, baseOpts({ size: 3 }));
+    expect(items.map((item) => item.item_id)).toEqual(["a", "b", "c"]);
+    expect(items.map((item) => item.rank)).toEqual([1, 2, 3]);
   });
 });
 

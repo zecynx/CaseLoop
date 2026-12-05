@@ -15,22 +15,54 @@ function isActionError(error: unknown): error is ActionError {
 
 export const actionRoutes = new Hono<AppEnv>();
 
+type ActionCatalog = ReturnType<typeof listActions>;
+
+interface ActionMeta {
+  name: string;
+  description: string;
+  inputJsonSchema: unknown;
+  permission: ActionCatalog[number]["permission"];
+  trustDefault: "auto" | "confirm";
+}
+
+/**
+ * Converts the action registry into the MCP-facing catalog. A single action
+ * with an input schema that cannot be represented as JSON Schema must not take
+ * down the whole endpoint (the MCP bridge relies on it): skip that action and
+ * warn, keep every other action available.
+ */
+function buildActionMeta(actions: ActionCatalog): ActionMeta[] {
+  const metas: ActionMeta[] = [];
+  for (const {
+    name,
+    description,
+    input,
+    permission,
+    trustDefault,
+  } of actions) {
+    try {
+      metas.push({
+        name,
+        description,
+        inputJsonSchema: z.toJSONSchema(input, { io: "input" }),
+        permission,
+        trustDefault,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn(`actions/meta: skipping action "${name}": ${reason}`);
+    }
+  }
+  return metas;
+}
+
 /**
  * Machine-readable action catalog for the MCP bridge. Any authenticated actor
  * may read it; authorization still happens when the action is dispatched.
  * `io: "input"` keeps defaulted fields optional, matching what callers send.
  */
 actionRoutes.get("/meta", requireAuth, (c) => {
-  const actions = listActions().map(
-    ({ name, description, input, permission, trustDefault }) => ({
-      name,
-      description,
-      inputJsonSchema: z.toJSONSchema(input, { io: "input" }),
-      permission,
-      trustDefault,
-    }),
-  );
-  return c.json({ actions });
+  return c.json({ actions: buildActionMeta(listActions()) });
 });
 
 actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {

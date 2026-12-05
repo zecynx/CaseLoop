@@ -7,6 +7,10 @@ import { createDb } from "../src/db/client";
 import type { DrizzleDb } from "../src/db/client";
 import { auditLogs, searchConnectors } from "../src/db/schema";
 import type { NormalizedItem } from "../src/connector/rest";
+import {
+  encryptCredential,
+  loadCredentialKey,
+} from "../src/crypto/credentials";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -300,6 +304,16 @@ describe("connector actions", () => {
     expect(failed.error?.code).toBe("fetch_failed");
     expect(failed.error?.message).not.toContain(SECRET);
     expect(failed.error?.message).toContain("[redacted]");
+
+    // Both successful and failed test runs are audited against the connector.
+    const testAudits = (await db.select().from(auditLogs)).filter(
+      (entry) => entry.action === "connector.test",
+    );
+    expect(testAudits).toHaveLength(2);
+    for (const audit of testAudits) {
+      expect(audit.entity).toBe("connector");
+      expect(audit.entityId).toBe(created.id);
+    }
   });
 
   it("test without CREDENTIAL_KEY → 503 encryption_not_configured", async () => {
@@ -374,9 +388,57 @@ describe("connector actions", () => {
       run(actor, "connector.delete", { id: created.id }),
     ).resolves.toEqual({ ok: true });
     expect(await rowById(created.id)).toBeUndefined();
+    const deleteAudit = (await db.select().from(auditLogs)).find(
+      (entry) => entry.action === "connector.delete",
+    );
+    expect(deleteAudit?.entity).toBe("connector");
+    expect(deleteAudit?.entityId).toBe(created.id);
     await expect(
       run(actor, "connector.delete", { id: created.id }),
     ).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+
+  it("update decrypts the stored auth before writing (corrupt auth → no partial write)", async () => {
+    const actor = makeActor(tenantA);
+    const created = await createConnector(actor);
+
+    await db
+      .update(searchConnectors)
+      .set({ authConfig: "not-ciphertext" })
+      .where(eq(searchConnectors.id, created.id));
+
+    await expect(
+      run(actor, "connector.update", { id: created.id, name: "renamed" }),
+    ).rejects.toMatchObject({
+      // Corrupt ciphertext is the same fail-closed credential error as a
+      // missing/rotated key.
+      status: 503,
+      code: "encryption_not_configured",
+    });
+    // The row was validated before the UPDATE ran, so the name is untouched.
+    expect((await rowById(created.id))?.name).toBe("Primary search");
+
+    // Valid ciphertext whose plaintext fails the auth schema is also rejected
+    // before the write (invalid_connector_config, not a partial update).
+    const key = await loadCredentialKey({ CREDENTIAL_KEY: HEX_KEY });
+    if (key === null) throw new Error("test key should load");
+    await db
+      .update(searchConnectors)
+      .set({
+        authConfig: await encryptCredential(
+          key,
+          JSON.stringify({ type: "header" }),
+        ),
+      })
+      .where(eq(searchConnectors.id, created.id));
+
+    await expect(
+      run(actor, "connector.update", { id: created.id, name: "renamed" }),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: "invalid_connector_config",
+    });
+    expect((await rowById(created.id))?.name).toBe("Primary search");
   });
 
   it("is tenant scoped and enforces the brief's permissions", async () => {

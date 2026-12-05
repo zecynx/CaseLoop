@@ -42,7 +42,10 @@ export interface ActionDef<I = unknown, O = unknown> {
   trustDefault: "auto" | "confirm"; // M3 trust policy for system agents
   audit: {
     entity: string;
-    entityId?: (out: O) => string | null;
+    /** Derives the audited entity id from the result, falling back to the
+     *  validated input for actions whose output does not carry the id
+     *  (delete/test keep the one-argument form working). */
+    entityId?: (out: O, input: I) => string | null;
   };
   handler: (ctx: ActionContext, input: I) => Promise<O>;
 }

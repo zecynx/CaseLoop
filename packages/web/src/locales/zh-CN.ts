@@ -304,6 +304,8 @@ export default {
         invalid_json: "连接器返回的响应不是合法 JSON。",
         mapping_error: "连接器响应映射失败，请检查配置。",
         invalid_config: "连接器配置无效。",
+        invalid_connector_config:
+          "连接器保存的配置已损坏或无法解密，请重新保存连接器。",
         generic: "操作失败，请稍后重试。",
       },
     },
@@ -315,6 +317,9 @@ export default {
       create: "新建连接器",
       edit: "编辑",
       testAction: "测试",
+      deleteAction: "删除",
+      deleting: "正在删除…",
+      confirmDelete: "确定要删除连接器 {name} 吗？此操作不可撤销。",
       loading: "正在加载…",
       empty: "还没有连接器。",
       createTitle: "新建连接器",

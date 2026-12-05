@@ -313,6 +313,10 @@ export const updateConnectorAction = defineAction<
 
     // An update is a write: fail closed even when authConfig is omitted.
     const key = await requireCredentialKey(ctx.env);
+    // Decrypt and validate the stored auth before touching the row. Otherwise
+    // an update that omits authConfig could persist other fields and only then
+    // fail to build the response from corrupt ciphertext (partial write).
+    const existingAuth = await decryptAuthConfig(key, existing.authConfig);
 
     const set: {
       updatedAt: Date;
@@ -358,8 +362,7 @@ export const updateConnectorAction = defineAction<
       throw new ActionError(404, "not_found");
     }
 
-    const auth =
-      input.authConfig ?? (await decryptAuthConfig(key, updated.authConfig));
+    const auth = input.authConfig ?? existingAuth;
     return toDto(updated, auth);
   },
 });
@@ -373,7 +376,10 @@ export const deleteConnectorAction = defineAction<
   input: idInput,
   permission: adminPermission,
   trustDefault: "auto",
-  audit: { entity: "connector" },
+  audit: {
+    entity: "connector",
+    entityId: (_out, input) => input.id,
+  },
   handler: async (ctx, input) => {
     const result = await ctx.db
       .delete(searchConnectors)
@@ -402,7 +408,7 @@ export const testConnectorAction = defineAction<
   trustDefault: "auto",
   audit: {
     entity: "connector",
-    entityId: () => null,
+    entityId: (_out, input) => input.id,
   },
   handler: async (ctx, input) => {
     const row = await findConnector(ctx.db, ctx.actor.tenantId, input.id);
