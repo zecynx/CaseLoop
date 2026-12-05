@@ -1,5 +1,7 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { Hono } from "hono";
+import { runSnapshotRetention } from "./cron/cleanup";
+import { createDb } from "./db/client";
 import type { Env } from "./env";
 import type { AppEnv } from "./middleware/auth";
 import { actionRoutes } from "./routes/actions";
@@ -61,6 +63,28 @@ app.route("/api/audit-logs", auditRoutes);
 
 export { app };
 
+/** The only cron M2 registers; unknown crons are ignored silently. */
+export const SNAPSHOT_RETENTION_CRON = "23 * * * *";
+
+export function handleScheduled(
+  event: ScheduledController,
+  env: Env,
+  ctx: ExecutionContext,
+): void {
+  switch (event.cron) {
+    case SNAPSHOT_RETENTION_CRON:
+      ctx.waitUntil(
+        runSnapshotRetention(createDb(env)).catch((error) =>
+          console.error(sanitizeError(error)),
+        ),
+      );
+      break;
+    default:
+      // Unknown cron: nothing to do.
+      break;
+  }
+}
+
 /**
  * With Workers Static Assets, the Worker runs first for every request; assets
  * are only served when we explicitly delegate to `env.ASSETS.fetch`. The Hono
@@ -74,4 +98,5 @@ export default {
     }
     return env.ASSETS.fetch(request);
   },
+  scheduled: handleScheduled,
 } satisfies ExportedHandler<Env>;

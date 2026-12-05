@@ -111,7 +111,7 @@ export interface ConnectorTestOutput {
  * and for connector.test, per the credential encryption constraint. The key
  * itself is never included in the error.
  */
-async function requireCredentialKey(
+export async function requireCredentialKey(
   env: ActionEnvironment,
 ): Promise<CryptoKey> {
   try {
@@ -130,7 +130,7 @@ async function requireCredentialKey(
 }
 
 /** Decrypts the stored JSON and validates its shape after decryption. */
-async function decryptAuthConfig(
+export async function decryptAuthConfig(
   key: CryptoKey,
   stored: string,
 ): Promise<ConnectorAuthConfig> {
@@ -200,7 +200,7 @@ function toDto(
 }
 
 /** Tenant-scoped lookup; a foreign id and a missing id are both 404. */
-async function findConnector(
+export async function findConnector(
   db: DrizzleDb,
   tenantId: string,
   id: string,

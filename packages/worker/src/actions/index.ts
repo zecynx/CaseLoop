@@ -25,6 +25,11 @@ import {
   resetMemberPasswordAction,
 } from "./member";
 import {
+  captureSnapshotAction,
+  getSnapshotAction,
+  listSnapshotsAction,
+} from "./snapshot";
+import {
   createTokenAction,
   listTokensAction,
   revokeTokenAction,
@@ -50,6 +55,9 @@ registerAction(listConnectorsAction);
 registerAction(updateConnectorAction);
 registerAction(deleteConnectorAction);
 registerAction(testConnectorAction);
+registerAction(captureSnapshotAction);
+registerAction(listSnapshotsAction);
+registerAction(getSnapshotAction);
 
 export * from "./types";
 export * from "./registry";
