@@ -6,6 +6,11 @@ import {
   hashApiToken,
 } from "../auth/crypto";
 import { apiTokens } from "../db/schema";
+import {
+  parseScopes,
+  SCOPE_PATTERN,
+  serializeScopes,
+} from "./scopes";
 import { ActionError, defineAction, type Permission } from "./types";
 
 export const API_TOKEN_LIMIT = 20;
@@ -18,6 +23,7 @@ const tokenPermission: Permission = {
 
 const createInput = z.object({
   name: z.string().trim().min(1).max(64),
+  scopes: z.array(z.string().regex(SCOPE_PATTERN)).optional(),
 });
 
 const listInput = z.object({});
@@ -30,6 +36,7 @@ export interface TokenSummary {
   id: string;
   name: string;
   prefix: string;
+  scopes: string[];
   createdAt: Date;
   lastUsedAt: Date | null;
   revokedAt: Date | null;
@@ -62,11 +69,12 @@ export const createTokenAction = defineAction<
     const token = `${API_TOKEN_PREFIX}${generateToken()}`;
     const prefix = token.slice(0, 10);
     const tokenHash = await hashApiToken(token);
+    const scopes = serializeScopes(input.scopes);
 
     const result = await ctx.db.run(sql`
-      INSERT INTO api_tokens (id, tenant_id, user_id, name, prefix, token_hash)
+      INSERT INTO api_tokens (id, tenant_id, user_id, name, scopes, prefix, token_hash)
       SELECT ${id}, ${actor.tenantId}, ${actor.userId}, ${input.name},
-             ${prefix}, ${tokenHash}
+             ${scopes}, ${prefix}, ${tokenHash}
       WHERE (
         SELECT COUNT(*) FROM api_tokens
         WHERE tenant_id = ${actor.tenantId} AND revoked_at IS NULL
@@ -97,6 +105,7 @@ export const listTokensAction = defineAction<
         id: apiTokens.id,
         name: apiTokens.name,
         prefix: apiTokens.prefix,
+        scopes: apiTokens.scopes,
         createdAt: apiTokens.createdAt,
         lastUsedAt: apiTokens.lastUsedAt,
         revokedAt: apiTokens.revokedAt,
@@ -106,7 +115,10 @@ export const listTokensAction = defineAction<
       .orderBy(desc(apiTokens.createdAt));
 
     // Prefix only: the plaintext token and its hash never leave the database.
-    return rows;
+    return rows.map(({ scopes, ...row }) => ({
+      ...row,
+      scopes: parseScopes(scopes),
+    }));
   },
 });
 

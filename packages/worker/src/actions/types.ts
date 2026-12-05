@@ -10,6 +10,8 @@ export interface Actor {
   tenantId: string; // may be "" for public actions
   role: MembershipRole | null;
   authMethod: "session" | "token" | "system";
+  /** Token scopes; human/system actors are always ["*"]. */
+  scopes: string[];
 }
 
 export type Permission =

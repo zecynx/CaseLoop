@@ -333,6 +333,7 @@ describe("member actions", () => {
       tenantId: membership.tenantId,
       role: "tenant_admin",
       authMethod: "session",
+      scopes: ["*"],
     };
 
     await expect(

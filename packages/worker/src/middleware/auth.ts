@@ -1,6 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { Context } from "hono";
+import { parseScopes } from "../actions/scopes";
 import type { Actor } from "../actions/types";
 import { hashApiToken } from "../auth/crypto";
 import {
@@ -127,6 +128,7 @@ async function resolveTokenActor(
     tenantId: apiToken.tenantId,
     role,
     authMethod: "token",
+    scopes: parseScopes(apiToken.scopes),
   };
 }
 
@@ -149,6 +151,7 @@ async function resolveSessionActor(
     tenantId: session.tenantId,
     role,
     authMethod: "session",
+    scopes: ["*"],
   };
 }
 

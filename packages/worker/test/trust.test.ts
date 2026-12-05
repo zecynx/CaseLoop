@@ -31,6 +31,7 @@ function makeActor(
     tenantId,
     role,
     authMethod: type === "token" ? "token" : "session",
+    scopes: ["*"],
   };
 }
 

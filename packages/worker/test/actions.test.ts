@@ -73,6 +73,7 @@ const adminActor: Actor = {
   tenantId: "tenant-1",
   role: "tenant_admin",
   authMethod: "session",
+  scopes: ["*"],
 };
 
 const anonymousActor: Actor = {
@@ -81,6 +82,7 @@ const anonymousActor: Actor = {
   tenantId: "",
   role: null,
   authMethod: "system",
+  scopes: ["*"],
 };
 
 const viewerActor: Actor = { ...adminActor, role: "viewer" };

@@ -41,7 +41,7 @@ function makeActor(
   role: "tenant_admin" | "member" | "viewer" = "tenant_admin",
   userId = "user-1",
 ): Actor {
-  return { type: "user", userId, tenantId, role, authMethod: "session" };
+  return { type: "user", userId, tenantId, role, authMethod: "session", scopes: ["*"] };
 }
 
 function base(fetchFn?: typeof fetch) {

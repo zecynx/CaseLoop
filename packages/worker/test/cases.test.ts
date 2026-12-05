@@ -30,7 +30,7 @@ function makeActor(
   role: MembershipRole = "member",
   userId = "user-1",
 ): Actor {
-  return { type: "user", userId, tenantId, role, authMethod: "session" };
+  return { type: "user", userId, tenantId, role, authMethod: "session", scopes: ["*"] };
 }
 
 function run(actor: Actor, name: string, input: unknown): Promise<unknown> {

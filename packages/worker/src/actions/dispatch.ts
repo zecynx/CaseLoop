@@ -2,6 +2,7 @@ import type { DrizzleDb } from "../db/client";
 import { writeAuditLog } from "../audit/log";
 import { resolveTrust } from "../domain/trust";
 import { getAction } from "./registry";
+import { scopeAllows } from "./scopes";
 import {
   ActionError,
   type ActionContext,
@@ -34,6 +35,8 @@ export function redact(value: unknown): unknown {
  *
  * Order is fixed: resolve → validate → authorize → handle → audit.
  */
+export { scopeAllows } from "./scopes";
+
 export interface ActionDeps {
   db: DrizzleDb;
   kv: KVNamespace;
@@ -69,6 +72,12 @@ export async function dispatchAction(
     if (permission.sessionOnly && actor.authMethod === "token") {
       throw new ActionError(403, "session_required");
     }
+  }
+
+  // Scopes first: "may this credential call this action at all?". Only if the
+  // answer is yes does trust ("does this action need a human?") come into play.
+  if (!scopeAllows(actor.scopes, action.name)) {
+    throw new ActionError(403, "token_scope_denied");
   }
 
   // A machine credential may never satisfy a "confirm" action: confirmation is
