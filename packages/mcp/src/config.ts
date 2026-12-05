@@ -8,12 +8,13 @@ export interface McpConfig {
 export const TOKEN_PATTERN = /^cl_[0-9a-f]{64}$/;
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-const CONFIG_EXAMPLE = `Example Claude Code / Cursor MCP configuration:
+const CONFIG_EXAMPLE = `Example Claude Code / Cursor MCP configuration (this package is
+private: build it first, then point node at its dist entrypoint):
 {
   "mcpServers": {
     "caseloop": {
-      "command": "npx",
-      "args": ["@searchbadcase/mcp"],
+      "command": "node",
+      "args": ["<absolute-path-to-repo>/packages/mcp/dist/index.js"],
       "env": {
         "CASELOOP_BASE_URL": "https://cases.example.com",
         "CASELOOP_API_TOKEN": "cl_<64 lowercase hex characters>"
