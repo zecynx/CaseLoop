@@ -506,7 +506,7 @@ describe("member actions", () => {
 - Produces:
   - `api<T>(path: string, init?: RequestInit): Promise<T>`；`class ApiError extends Error { constructor(public status: number, public code: string) }`；非 2xx 解析 `{ error }` 抛 ApiError；204 → undefined。
   - `useAuthStore()`：`fetchMe()`（缓存一次）、`refreshUser()`（单调 `meRequestSeq` 防陈旧响应覆盖）、`login/register/logout`、`needsSetup()`。
-  - router：`requireAuthGuard`（public：`/`、`/login`、`/setup`；未认证 → `needsSetup() ? /setup : /login?redirect=…`）。
+  - router：`requireAuthGuard`（public：`/login`、`/setup`（实施裁决修订：`/` 即应用壳，无公开落地页，改为 auth 保护）；未认证 → `needsSetup() ? /setup : /login?redirect=…`）。
   - i18n：`createI18n({ legacy: false, locale: "zh-CN", fallbackLocale: "zh-CN" })`。
 - Consumes: worker API（Task 6/7/8）。
 
