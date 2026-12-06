@@ -9,7 +9,8 @@ import { writeAuditLog } from "../audit/log";
 import { ConnectorError, sanitizeErrorMessage } from "../connector/rest";
 import { createDb, type DrizzleDb } from "../db/client";
 import { caseEvents, searchConnectors } from "../db/schema";
-import type { Env, EnrichQueueMessage } from "../env";
+import type { Env, EnrichQueueMessage, PatrolQueueMessage } from "../env";
+import { processPatrolMessage } from "../patrol/consumer";
 
 export interface EnrichMessageBody extends EnrichQueueMessage {}
 
@@ -184,19 +185,40 @@ export async function handleQueue(
 ): Promise<void> {
   void ctx;
 
-  if (batch.queue !== "case-enrich") {
-    console.warn(`enrich: ignoring unknown queue "${batch.queue}"`);
-    for (const message of batch.messages) message.ack();
+  if (batch.queue === "case-enrich") {
+    for (const message of batch.messages) {
+      try {
+        await processEnrichMessage(
+          env,
+          fetch,
+          message.body as EnrichMessageBody,
+        );
+        message.ack();
+      } catch (error) {
+        console.error("enrich: message processing failed", error);
+        message.retry();
+      }
+    }
     return;
   }
 
-  for (const message of batch.messages) {
-    try {
-      await processEnrichMessage(env, fetch, message.body as EnrichMessageBody);
-      message.ack();
-    } catch (error) {
-      console.error("enrich: message processing failed", error);
-      message.retry();
+  if (batch.queue === "case-patrol") {
+    const db = createDb(env);
+    for (const message of batch.messages) {
+      try {
+        await processPatrolMessage(
+          { db, env, fetchFn: fetch, ai: env.AI },
+          message.body as PatrolQueueMessage,
+        );
+        message.ack();
+      } catch (error) {
+        console.error("patrol: message processing failed", error);
+        message.retry();
+      }
     }
+    return;
   }
+
+  console.warn(`queue: ignoring unknown queue "${batch.queue}"`);
+  for (const message of batch.messages) message.ack();
 }

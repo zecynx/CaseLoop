@@ -1,6 +1,10 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { Hono } from "hono";
 import { runSnapshotRetention } from "./cron/cleanup";
+import {
+  dispatchDuePatrolTasks,
+  PATROL_DISPATCH_CRON,
+} from "./cron/patrol-dispatch";
 import { createDb } from "./db/client";
 import { handleQueue } from "./enrich/consumer";
 import type { Env } from "./env";
@@ -83,6 +87,13 @@ export function handleScheduled(
     case SNAPSHOT_RETENTION_CRON:
       ctx.waitUntil(
         runSnapshotRetention(createDb(env)).catch((error) =>
+          console.error(sanitizeError(error)),
+        ),
+      );
+      break;
+    case PATROL_DISPATCH_CRON:
+      ctx.waitUntil(
+        dispatchDuePatrolTasks(createDb(env), env).catch((error) =>
           console.error(sanitizeError(error)),
         ),
       );
