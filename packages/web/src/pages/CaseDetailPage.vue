@@ -1158,7 +1158,7 @@ watch(caseId, () => {
         </section>
 
         <p
-          v-if="latestRunFailed"
+          v-if="latestRunFailed && !currentAttribution && !pendingAttribution"
           class="page-alert attribution-run-error"
           role="alert"
         >
