@@ -5,6 +5,7 @@ import {
   patrolOpenCaseCore,
 } from "../actions/patrol";
 import { ActionError, type Actor } from "../actions/types";
+import { writeAuditLog } from "../audit/log";
 import { ConnectorError } from "../connector/rest";
 import {
   decryptCredential,
@@ -415,6 +416,16 @@ export async function processPatrolMessage(
       );
       if (opened.deduped) stats.deduped += 1;
       else stats.casesCreated += 1;
+
+      // System-agent mutation audit; writeAuditLog is best-effort by design.
+      await writeAuditLog(db, {
+        tenantId: message.tenantId,
+        userId: null,
+        action: "patrol.openCase",
+        entity: "case",
+        entityId: opened.caseId,
+        detail: { deduped: opened.deduped, hitCount: hits.length, runId },
+      });
 
       // Backfill only this query's hits; older confirm-era rows stay null.
       await db

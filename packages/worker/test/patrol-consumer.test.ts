@@ -397,6 +397,24 @@ describe("patrol consumer", () => {
       .from(patrolTasks)
       .where(eq(patrolTasks.id, taskId));
     expect(taskRow?.lastRunAt).toBeInstanceOf(Date);
+
+    const patrolAudits = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, "patrol.openCase"));
+    expect(patrolAudits).toHaveLength(1);
+    expect(patrolAudits[0]).toMatchObject({
+      tenantId,
+      userId: null,
+      action: "patrol.openCase",
+      entity: "case",
+      entityId: caseRow?.id,
+    });
+    expect(JSON.parse(patrolAudits[0]?.detail ?? "null")).toEqual({
+      deduped: false,
+      hitCount: 1,
+      runId: run?.id,
+    });
   });
 
   it("does not flag a result-count drop on the first run", async () => {
@@ -507,6 +525,12 @@ describe("patrol consumer", () => {
       casesCreated: 0,
       deduped: 0,
     });
+
+    const patrolAudits = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, "patrol.openCase"));
+    expect(patrolAudits).toHaveLength(0);
   });
 
   it("counts a deduped case separately from casesCreated", async () => {
