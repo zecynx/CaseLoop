@@ -43,6 +43,11 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["tenant_admin"],
   },
   {
+    to: "/admin/llm-providers",
+    labelKey: "layout.nav.llmProviders",
+    roles: ["tenant_admin"],
+  },
+  {
     to: "/admin/members",
     labelKey: "layout.nav.members",
     roles: ["tenant_admin"],

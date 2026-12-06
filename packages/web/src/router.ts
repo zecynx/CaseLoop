@@ -7,6 +7,7 @@ import {
 import AppLayout from "./layouts/AppLayout.vue";
 import AuditPage from "./pages/admin/AuditPage.vue";
 import ConnectorsPage from "./pages/admin/ConnectorsPage.vue";
+import LlmProvidersPage from "./pages/admin/LlmProvidersPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
 import TrustPage from "./pages/admin/TrustPage.vue";
@@ -50,6 +51,11 @@ export const routes = [
         path: "admin/connectors",
         name: "admin-connectors",
         component: ConnectorsPage,
+      },
+      {
+        path: "admin/llm-providers",
+        name: "admin-llm-providers",
+        component: LlmProvidersPage,
       },
       {
         path: "admin/members",
