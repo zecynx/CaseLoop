@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { DrizzleDb } from "../db/client";
 import {
   attributions,
+  attributionRuns,
   caseEvents,
   cases,
   type CaseSeverity,
@@ -370,9 +371,68 @@ export const getCaseAction = defineAction<z.infer<typeof getInput>, CaseDto>({
         .limit(1);
     }
 
-    return serializeCase(row, events, attribution);
+    // Pending proposals are independent of the current pointer: a newer
+    // proposal may exist while an older attribution is still confirmed.
+    const [pendingAttribution] = await ctx.db
+      .select()
+      .from(attributions)
+      .where(
+        and(
+          eq(attributions.caseId, row.id),
+          eq(attributions.status, "proposed"),
+        ),
+      )
+      .orderBy(desc(attributions.createdAt), desc(attributions.id))
+      .limit(1);
+
+    // attribution_runs carries tenantId, so scope it directly (unlike
+    // attributions, which is scoped through the case above).
+    const [latestAttributionRun] = await ctx.db
+      .select()
+      .from(attributionRuns)
+      .where(
+        and(
+          eq(attributionRuns.tenantId, ctx.actor.tenantId),
+          eq(attributionRuns.caseId, row.id),
+        ),
+      )
+      .orderBy(desc(attributionRuns.createdAt), sql`rowid desc`)
+      .limit(1);
+
+    return serializeCase(
+      row,
+      events,
+      attribution,
+      pendingAttribution,
+      latestAttributionRun,
+    );
   },
 });
+
+/**
+ * Best-effort attribution trigger shared by `case.transition` (entering
+ * triaged) and `attribution.run`. A missing binding or a send failure is
+ * logged and reported, never turned into an action error.
+ */
+export async function enqueueAttribution(
+  env: ActionEnvironment,
+  caseId: string,
+  tenantId: string,
+): Promise<boolean> {
+  if (env.CASE_ATTRIBUTION === undefined) {
+    console.warn(
+      "enqueueAttribution: CASE_ATTRIBUTION binding missing; run skipped",
+    );
+    return false;
+  }
+  try {
+    await env.CASE_ATTRIBUTION.send({ caseId, tenantId });
+    return true;
+  } catch (error) {
+    console.error("enqueueAttribution: attribution enqueue failed", error);
+    return false;
+  }
+}
 
 export const transitionCaseAction = defineAction<
   z.infer<typeof transitionInput>,
@@ -406,12 +466,18 @@ export const transitionCaseAction = defineAction<
       ? row.recurrenceCount + 1
       : row.recurrenceCount;
 
+    // `triaged ⟺ no current attribution`: entering triaged (from new or
+    // reopened) clears the pinned attribution, which stays in history.
+    const currentAttributionId =
+      input.to === "triaged" ? null : row.currentAttributionId;
+
     const now = new Date();
     await ctx.db.batch([
       ctx.db
         .update(cases)
         .set({
           status: input.to,
+          ...(input.to === "triaged" ? { currentAttributionId: null } : {}),
           ...(isRecurrence ? { recurrenceCount } : {}),
           updatedAt: now,
         })
@@ -427,9 +493,16 @@ export const transitionCaseAction = defineAction<
       }),
     ]);
 
+    // The only automatic attribution trigger: entering triaged. Enqueue
+    // failure never fails the transition the human just made.
+    if (input.to === "triaged") {
+      await enqueueAttribution(ctx.env, row.id, ctx.actor.tenantId);
+    }
+
     return serializeCase({
       ...row,
       status: input.to,
+      currentAttributionId,
       recurrenceCount,
       updatedAt: now,
     });

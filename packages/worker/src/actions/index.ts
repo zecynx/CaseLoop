@@ -2,7 +2,9 @@
 // member.* in Task 8). The command layer itself stays domain-agnostic.
 import {
   confirmAttributionAction,
+  listAttributionsAction,
   rejectAttributionAction,
+  runAttributionAction,
   submitAttributionAction,
 } from "./attribution";
 import {
@@ -83,6 +85,8 @@ registerAction(listPatrolHitsAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
+registerAction(runAttributionAction);
+registerAction(listAttributionsAction);
 registerAction(createConnectorAction);
 registerAction(listConnectorsAction);
 registerAction(updateConnectorAction);
