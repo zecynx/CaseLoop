@@ -15,7 +15,13 @@ import {
   serializeCase,
   type CaseDto,
 } from "../domain/case-machine";
-import { ActionError, defineAction, type Actor, type Permission } from "./types";
+import {
+  ActionError,
+  defineAction,
+  type ActionEnvironment,
+  type Actor,
+  type Permission,
+} from "./types";
 
 export const CASE_PAGE_SIZE = 50;
 
@@ -36,7 +42,7 @@ const CASE_SOURCES = [
   "patrol",
 ] as const satisfies readonly CaseSource[];
 
-const CASE_SEVERITIES = [
+export const CASE_SEVERITIES = [
   "low",
   "medium",
   "high",
@@ -134,6 +140,127 @@ async function findOpenCase(db: DrizzleDb, tenantId: string, query: string) {
   return row;
 }
 
+export interface CreateCaseDeps {
+  db: DrizzleDb;
+  env: ActionEnvironment;
+}
+
+export interface CreateCaseCoreInput {
+  query: string;
+  title?: string;
+  description?: string;
+  severity?: CaseSeverity;
+  source: CaseSource;
+}
+
+export interface CreateCaseResult {
+  case: CaseDto;
+  deduped: boolean;
+}
+
+/**
+ * Shared case-creation path for `case.create` and the patrol consumer: atomic
+ * conditional-insert dedupe, the dedupe evidence event, and the best-effort
+ * CASE_ENRICH trigger for a newly created case.
+ */
+export async function createCaseCore(
+  deps: CreateCaseDeps,
+  actor: Actor,
+  input: CreateCaseCoreInput,
+): Promise<CreateCaseResult> {
+  const { db, env } = deps;
+  const id = crypto.randomUUID();
+
+  // Best-effort enrichment trigger: a missing binding or a send failure must
+  // never turn a successful create into an error.
+  const enqueueEnrich = async (caseId: string): Promise<void> => {
+    if (env.CASE_ENRICH === undefined) {
+      console.warn(
+        "createCaseCore: CASE_ENRICH binding missing; enrichment skipped",
+      );
+      return;
+    }
+    try {
+      await env.CASE_ENRICH.send({ caseId, tenantId: actor.tenantId });
+    } catch (error) {
+      console.error("createCaseCore: enrichment enqueue failed", error);
+    }
+  };
+
+  // Dedupe is decided inside the write, so two concurrent creates cannot
+  // both observe "no open case" and insert duplicates. A reopened case is
+  // still open and therefore a valid dedupe target.
+  const result = await db.run(sql`
+    INSERT INTO cases (id, tenant_id, query, title, description, source, severity)
+    SELECT ${id}, ${actor.tenantId}, ${input.query}, ${input.title ?? null},
+           ${input.description ?? null}, ${input.source},
+           ${input.severity ?? "medium"}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM cases
+      WHERE tenant_id = ${actor.tenantId}
+        AND query = ${input.query}
+        AND status <> 'closed'
+    )
+  `);
+
+  if (result.meta.changes > 0) {
+    const row = await findCase(db, actor.tenantId, id);
+    if (row === undefined) {
+      throw new ActionError(500, "internal_server_error");
+    }
+    const created = serializeCase(row);
+    await enqueueEnrich(created.id);
+    return { case: created, deduped: false };
+  }
+
+  const existing = await findOpenCase(db, actor.tenantId, input.query);
+  if (existing === undefined) {
+    // The matching open case closed between the conditional insert and this
+    // read; the caller's case is genuinely new.
+    const now = new Date();
+    await db.insert(cases).values({
+      id,
+      tenantId: actor.tenantId,
+      query: input.query,
+      title: input.title,
+      description: input.description,
+      source: input.source,
+      severity: input.severity,
+      status: "new",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const row = await findCase(db, actor.tenantId, id);
+    if (row === undefined) {
+      throw new ActionError(500, "internal_server_error");
+    }
+    const created = serializeCase(row);
+    await enqueueEnrich(created.id);
+    return { case: created, deduped: false };
+  }
+
+  const now = new Date();
+  await db.batch([
+    db.insert(caseEvents).values({
+      id: crypto.randomUUID(),
+      caseId: existing.id,
+      ...eventActor(actor),
+      kind: "evidence",
+      payload: JSON.stringify({ deduped: true, query: input.query }),
+      createdAt: now,
+    }),
+    db
+      .update(cases)
+      .set({ updatedAt: now })
+      .where(eq(cases.id, existing.id)),
+  ]);
+
+  return {
+    case: serializeCase({ ...existing, updatedAt: now }),
+    deduped: true,
+  };
+}
+
 export const createCaseAction = defineAction<
   z.infer<typeof createInput>,
   CaseDto
@@ -148,97 +275,14 @@ export const createCaseAction = defineAction<
     entityId: (out) => out.id,
   },
   handler: async (ctx, input) => {
-    const actor = ctx.actor;
-    const id = crypto.randomUUID();
-
-    // Best-effort enrichment trigger: a missing binding or a send failure must
-    // never turn a successful create into an error.
-    const enqueueEnrich = async (caseId: string): Promise<void> => {
-      if (ctx.env.CASE_ENRICH === undefined) {
-        console.warn(
-          "case.create: CASE_ENRICH binding missing; enrichment skipped",
-        );
-        return;
-      }
-      try {
-        await ctx.env.CASE_ENRICH.send({ caseId, tenantId: actor.tenantId });
-      } catch (error) {
-        console.error("case.create: enrichment enqueue failed", error);
-      }
-    };
-
-    // Dedupe is decided inside the write, so two concurrent creates cannot
-    // both observe "no open case" and insert duplicates. A reopened case is
-    // still open and therefore a valid dedupe target.
-    const result = await ctx.db.run(sql`
-      INSERT INTO cases (id, tenant_id, query, title, description, source, severity)
-      SELECT ${id}, ${actor.tenantId}, ${input.query}, ${input.title ?? null},
-             ${input.description ?? null}, ${input.source},
-             ${input.severity ?? "medium"}
-      WHERE NOT EXISTS (
-        SELECT 1 FROM cases
-        WHERE tenant_id = ${actor.tenantId}
-          AND query = ${input.query}
-          AND status <> 'closed'
-      )
-    `);
-
-    if (result.meta.changes > 0) {
-      const row = await findCase(ctx.db, actor.tenantId, id);
-      if (row === undefined) {
-        throw new ActionError(500, "internal_server_error");
-      }
-      const created = serializeCase(row);
-      await enqueueEnrich(created.id);
-      return created;
-    }
-
-    const existing = await findOpenCase(ctx.db, actor.tenantId, input.query);
-    if (existing === undefined) {
-      // The matching open case closed between the conditional insert and this
-      // read; the caller's case is genuinely new.
-      const now = new Date();
-      await ctx.db.insert(cases).values({
-        id,
-        tenantId: actor.tenantId,
-        query: input.query,
-        title: input.title,
-        description: input.description,
-        source: input.source,
-        severity: input.severity,
-        status: "new",
-        createdAt: now,
-        updatedAt: now,
-      });
-      const row = await findCase(ctx.db, actor.tenantId, id);
-      if (row === undefined) {
-        throw new ActionError(500, "internal_server_error");
-      }
-      const created = serializeCase(row);
-      await enqueueEnrich(created.id);
-      return created;
-    }
-
-    const now = new Date();
-    await ctx.db.batch([
-      ctx.db.insert(caseEvents).values({
-        id: crypto.randomUUID(),
-        caseId: existing.id,
-        ...eventActor(actor),
-        kind: "evidence",
-        payload: JSON.stringify({ deduped: true, query: input.query }),
-        createdAt: now,
-      }),
-      ctx.db
-        .update(cases)
-        .set({ updatedAt: now })
-        .where(eq(cases.id, existing.id)),
-    ]);
-
-    return {
-      ...serializeCase({ ...existing, updatedAt: now }),
-      deduped: true,
-    };
+    const { case: dto, deduped } = await createCaseCore(
+      { db: ctx.db, env: ctx.env },
+      ctx.actor,
+      input,
+    );
+    // The action's external shape is unchanged: `deduped` only appears on a
+    // dedupe hit, never as `false` on a fresh case.
+    return deduped ? { ...dto, deduped: true } : dto;
   },
 });
 

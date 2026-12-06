@@ -31,6 +31,7 @@ import {
   listMembersAction,
   resetMemberPasswordAction,
 } from "./member";
+import { openPatrolCaseAction } from "./patrol";
 import {
   captureSnapshotAction,
   getSnapshotAction,
@@ -55,6 +56,7 @@ registerAction(createCaseAction);
 registerAction(listCasesAction);
 registerAction(getCaseAction);
 registerAction(transitionCaseAction);
+registerAction(openPatrolCaseAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
