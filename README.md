@@ -328,7 +328,7 @@ Trust 策略回答「这个动作是否必须由人类执行」。有效值 = �
 - `"case.*"`：命名空间前缀匹配，允许所有 `case.` 开头的动作。
 - `"case.list"`：精确匹配单个动作。
 
-不匹配 → `403 token_scope_denied`。检查顺序先于 trust：先判断「这个凭证能不能调这个动作」，再判断「这个动作要不要人类」。合法的 scope 形如 `*`、`<namespace>.*`、`<namespace>.<action>`。
+不匹配 → `403 token_scope_denied`。检查顺序先于 trust：先判断「这个凭证能不能调这个动作」，再判断「这个动作要不要人类」。合法的 scope 形如 `*`、`<namespace>.*`、`<namespace>.<action>`；命名空间允许大小写混用（如 `patrolTask.*`、`llmProvider.create`），因此 camelCase 动作族同样可以授权。
 
 在 Web UI 的「访问令牌」页创建 token 时可用逗号分隔输入 scopes（留空 = 全部）；API 调用 `token.create` 时传 `{"scopes":["case.*"]}`，`token.list` 回读规范化后的数组。`token.create` / `token.list` / `token.revoke` 本身是 session-only 动作，不能用一个 API token 去管理另一个 API token。
 

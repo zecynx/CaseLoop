@@ -6,8 +6,11 @@
  *   "*"        — allows every action
  *   "case.*"   — namespace prefix: every action named "case.<anything>"
  *   "case.list"— exact action name
+ *
+ * Namespaces may mix case ("patrolTask.*") so camelCase action families such as
+ * patrolQuery/patrolTask/llmProvider remain grantable.
  */
-export const SCOPE_PATTERN = /^(\*|[a-z]+\.\*|[a-z]+\.[a-zA-Z]+)$/;
+export const SCOPE_PATTERN = /^(\*|[a-zA-Z]+\.\*|[a-zA-Z]+\.[a-zA-Z]+)$/;
 
 export function scopeAllows(scopes: string[], action: string): boolean {
   return scopes.some((scope) => {

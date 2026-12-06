@@ -6,7 +6,9 @@ import {
   type D1Migration,
 } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { listActions } from "../src/actions";
 import { scopeAllows } from "../src/actions/dispatch";
+import { SCOPE_PATTERN } from "../src/actions/scopes";
 import { createDb } from "../src/db/client";
 import {
   apiTokens,
@@ -156,7 +158,7 @@ describe("token scopes", () => {
   it("create with invalid scope string → 400 invalid_params; list echoes scopes", async () => {
     const cookie = await registerAndGetCookie();
 
-    for (const scope of ["case.*.x", "Case.*", "case-list", ""]) {
+    for (const scope of ["case.*.x", "9case.*", "case-list", ""]) {
       const invalid = await createToken(cookie, "bad", [scope]);
       expect(invalid.status).toBe(400);
       expect(await invalid.json()).toMatchObject({ error: "invalid_params" });
@@ -179,5 +181,46 @@ describe("token scopes", () => {
       "token.read",
     ]);
     expect(list.find((token) => token.name === "legacy")?.scopes).toEqual(["*"]);
+  });
+
+  it("scope ['patrolTask.*'] token: patrolTask.list ok, case.list → 403 token_scope_denied", async () => {
+    const cookie = await registerAndGetCookie();
+    const response = await createToken(cookie, "patrol", ["patrolTask.*"]);
+    expect(response.status).toBe(200);
+    const created = (await response.json()) as CreatedToken;
+
+    const listTasks = await action(
+      "patrolTask.list",
+      {},
+      bearer(created.token),
+    );
+    expect(listTasks.status).toBe(200);
+
+    const listCases = await action("case.list", {}, bearer(created.token));
+    expect(listCases.status).toBe(403);
+    expect(await listCases.json()).toEqual({ error: "token_scope_denied" });
+  });
+});
+
+describe("scope grammar covers the action registry", () => {
+  it("every registered action name matches SCOPE_PATTERN", () => {
+    const names = listActions().map((actionDef) => actionDef.name);
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      expect(SCOPE_PATTERN.test(name), name).toBe(true);
+    }
+  });
+
+  it("accepts camelCase namespaces in both prefix and exact forms", () => {
+    for (const scope of [
+      "patrolTask.*",
+      "patrolTask.list",
+      "patrolQuery.*",
+      "patrolHit.*",
+      "llmProvider.*",
+      "llmProvider.create",
+    ]) {
+      expect(SCOPE_PATTERN.test(scope), scope).toBe(true);
+    }
   });
 });
