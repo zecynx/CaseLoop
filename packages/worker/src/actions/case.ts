@@ -54,7 +54,7 @@ const caseReadPermission: Permission = {
   roles: ["tenant_admin", "member", "viewer"],
 };
 
-const caseWritePermission: Permission = {
+export const caseWritePermission: Permission = {
   kind: "role",
   roles: ["tenant_admin", "member"],
 };

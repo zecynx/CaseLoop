@@ -31,7 +31,19 @@ import {
   listMembersAction,
   resetMemberPasswordAction,
 } from "./member";
-import { openPatrolCaseAction } from "./patrol";
+import {
+  createPatrolQueryAction,
+  createPatrolTaskAction,
+  deletePatrolQueryAction,
+  deletePatrolTaskAction,
+  getPatrolTaskAction,
+  listPatrolHitsAction,
+  listPatrolQueriesAction,
+  listPatrolTasksAction,
+  openPatrolCaseAction,
+  runPatrolTaskAction,
+  updatePatrolTaskAction,
+} from "./patrol";
 import {
   captureSnapshotAction,
   getSnapshotAction,
@@ -57,6 +69,16 @@ registerAction(listCasesAction);
 registerAction(getCaseAction);
 registerAction(transitionCaseAction);
 registerAction(openPatrolCaseAction);
+registerAction(createPatrolQueryAction);
+registerAction(listPatrolQueriesAction);
+registerAction(deletePatrolQueryAction);
+registerAction(createPatrolTaskAction);
+registerAction(listPatrolTasksAction);
+registerAction(getPatrolTaskAction);
+registerAction(updatePatrolTaskAction);
+registerAction(deletePatrolTaskAction);
+registerAction(runPatrolTaskAction);
+registerAction(listPatrolHitsAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
