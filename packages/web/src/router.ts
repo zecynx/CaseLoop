@@ -14,6 +14,7 @@ import CaseDetailPage from "./pages/CaseDetailPage.vue";
 import CasesPage from "./pages/CasesPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
+import PatrolPage from "./pages/PatrolPage.vue";
 import ReportPage from "./pages/ReportPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
@@ -39,6 +40,11 @@ export const routes = [
         path: "report",
         name: "report",
         component: ReportPage,
+      },
+      {
+        path: "patrol",
+        name: "patrol",
+        component: PatrolPage,
       },
       {
         path: "admin/connectors",

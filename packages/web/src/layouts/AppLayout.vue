@@ -32,6 +32,12 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["tenant_admin", "member"],
   },
   {
+    to: "/patrol",
+    labelKey: "layout.nav.patrol",
+    // Viewer is read-only; the page renders without mutation controls.
+    roles: ["tenant_admin", "member"],
+  },
+  {
     to: "/admin/connectors",
     labelKey: "layout.nav.connectors",
     roles: ["tenant_admin"],
