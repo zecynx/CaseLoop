@@ -39,6 +39,16 @@ queue = "case-patrol"
 max_batch_size = 10
 max_retries = 3
 
+# Attribution agent: triage produces, the default export consumes.
+[[queues.producers]]
+binding = "CASE_ATTRIBUTION"
+queue = "case-attribution"
+
+[[queues.consumers]]
+queue = "case-attribution"
+max_batch_size = 10
+max_retries = 3
+
 # Workers AI binding for patrol relevance judging.
 [ai]
 binding = "AI"

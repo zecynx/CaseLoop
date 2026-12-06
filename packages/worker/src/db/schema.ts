@@ -329,3 +329,43 @@ export const patrolHits = sqliteTable(
   },
   (t) => [index("patrol_hits_tenant_created_idx").on(t.tenantId, t.createdAt)],
 );
+
+export const playbooks = sqliteTable(
+  "playbooks",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    name: text("name").notNull(),
+    steps: text("steps").notNull(), // JSON PlaybookStep[]
+    isDefault: integer("is_default", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("playbooks_tenant_idx").on(t.tenantId)],
+);
+
+export type AttributionRunStatus = "running" | "completed" | "failed";
+
+export const attributionRuns = sqliteTable(
+  "attribution_runs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    caseId: text("case_id").notNull(),
+    playbookId: text("playbook_id").notNull(),
+    status: text("status", {
+      enum: ["running", "completed", "failed"],
+    }).notNull(),
+    steps: text("steps"), // JSON StepResult[]，nullable
+    llmError: text("llm_error"), // nullable
+    attributionId: text("attribution_id"), // 产出的归因，nullable
+    startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("attribution_runs_tenant_case_idx").on(t.tenantId, t.caseId),
+  ],
+);
