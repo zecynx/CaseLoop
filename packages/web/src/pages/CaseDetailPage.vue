@@ -4,6 +4,13 @@ import { useI18n } from "vue-i18n";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { apiAction } from "../api/actions";
 import { ApiError } from "../api/client";
+import type {
+  AttributionCategory,
+  AttributionDto,
+  AttributionRunSummary,
+  AttributionStatus,
+} from "../api/types";
+import { useAuthStore } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiCard from "../ui/UiCard.vue";
@@ -22,14 +29,6 @@ type CaseStatus =
   | "reopened";
 type CaseSource = "manual" | "webhook" | "patrol";
 type CaseSeverity = "low" | "medium" | "high" | "critical";
-type AttributionCategory =
-  | "分词"
-  | "同义词"
-  | "召回"
-  | "排序"
-  | "数据"
-  | "前端"
-  | "其他";
 type Tone = "neutral" | "accent" | "success" | "warning" | "danger";
 
 /**
@@ -57,13 +56,6 @@ const ATTRIBUTION_CATEGORIES = [
   "其他",
 ] as const satisfies readonly AttributionCategory[];
 
-// Mirrors the worker: new/triaged/reopened accept a new proposal.
-const SUBMITTABLE_STATUSES: readonly CaseStatus[] = [
-  "new",
-  "triaged",
-  "reopened",
-];
-
 interface CaseEvent {
   id: string;
   caseId: string;
@@ -73,18 +65,6 @@ interface CaseEvent {
   fromStatus: CaseStatus | null;
   toStatus: CaseStatus | null;
   payload: unknown;
-  createdAt: string;
-}
-
-interface Attribution {
-  id: string;
-  caseId: string;
-  category: AttributionCategory;
-  hypothesis: string;
-  confidence: number | null;
-  evidence: unknown;
-  status: "proposed" | "confirmed" | "rejected";
-  proposedBy: "human" | "agent";
   createdAt: string;
 }
 
@@ -102,15 +82,9 @@ interface CaseDetail {
   createdAt: string;
   updatedAt: string;
   events?: CaseEvent[];
-  currentAttribution?: Attribution;
-}
-
-interface Proposal {
-  id: string;
-  category: string;
-  hypothesis: string;
-  status: "proposed" | "confirmed" | "rejected";
-  createdAt: string;
+  currentAttribution?: AttributionDto;
+  pendingAttribution?: AttributionDto;
+  latestAttributionRun?: AttributionRunSummary;
 }
 
 interface DiffSummary {
@@ -166,6 +140,11 @@ type SnapshotRow = Record<string, unknown> & {
 const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
+
+const canMutate = computed(
+  () => auth.role === "tenant_admin" || auth.role === "member",
+);
 
 const caseId = computed(() => String(route.params.id ?? ""));
 
@@ -173,8 +152,18 @@ const loading = ref(false);
 const errorKey = ref<string | null>(null);
 const actionErrorKey = ref<string | null>(null);
 const noticeKey = ref<string | null>(null);
+const noticeTone = ref<"success" | "warning">("success");
 const busy = ref<string | null>(null);
 const caseData = ref<CaseDetail | null>(null);
+
+const attributions = ref<AttributionDto[]>([]);
+const attributionsLoading = ref(false);
+const attributionsErrorKey = ref<string | null>(null);
+
+const rejectOpen = ref(false);
+const rejectReason = ref("");
+const rejectSubmitting = ref(false);
+const rejectErrorKey = ref<string | null>(null);
 
 const connectors = ref<Connector[]>([]);
 const connectorsErrorKey = ref<string | null>(null);
@@ -198,6 +187,7 @@ const KNOWN_ERRORS = new Set([
   "forbidden",
   "not_found",
   "invalid_params",
+  "no_pending_attribution",
   "invalid_transition",
   "invalid_state",
   "encryption_not_configured",
@@ -237,60 +227,75 @@ const transitionTargets = computed<CaseStatus[]>(() => {
   return status === undefined ? [] : TRANSITIONS[status];
 });
 
-const canSubmitAttribution = computed(
+const currentAttribution = computed(
+  () => caseData.value?.currentAttribution ?? null,
+);
+const pendingAttribution = computed(
+  () => caseData.value?.pendingAttribution ?? null,
+);
+const isTriaged = computed(() => caseData.value?.status === "triaged");
+
+// confirm_attribution is only legal from triaged, and it always acts on the
+// latest proposed attribution. Reject on attributed acts on the pinned one.
+const canConfirmAttribution = computed(
+  () => canMutate.value && isTriaged.value && pendingAttribution.value !== null,
+);
+const canRejectCurrentAttribution = computed(
   () =>
-    caseData.value !== null &&
-    SUBMITTABLE_STATUSES.includes(caseData.value.status),
+    canMutate.value &&
+    caseData.value?.status === "attributed" &&
+    currentAttribution.value !== null,
+);
+const canRunAttribution = computed(
+  () => canMutate.value && isTriaged.value,
 );
 
-// confirm_attribution is only legal from triaged (new/reopened must be triaged
-// first). The worker still validates; this only guides the UI.
-const canConfirmAttribution = computed(
-  () => caseData.value?.status === "triaged",
+const RUN_ERROR_KEYS = new Set([
+  "llm_not_configured",
+  "llm_call_failed",
+  "llm_bad_response",
+]);
+
+const latestRunFailed = computed(
+  () => caseData.value?.latestAttributionRun?.status === "failed",
 );
+
+const runFailureKey = computed(() => {
+  const code = caseData.value?.latestAttributionRun?.llmError;
+  return code !== null && code !== undefined && RUN_ERROR_KEYS.has(code)
+    ? `page.caseDetail.attribution.runErrors.${code}`
+    : "page.caseDetail.attribution.runErrors.generic";
+});
 
 /**
- * case.get does not return the full attribution list. The timeline's
- * attribution events carry every proposal (attributionId/category/hypothesis)
- * plus confirm/reject markers, so we fold them back into proposals here.
+ * Rejection reasons live on the timeline event, not on the attribution row.
+ * Fold them into a lookup so the history fold can show why a proposal failed.
  */
-const proposals = computed<Proposal[]>(() => {
-  const byId = new Map<string, Proposal>();
+const rejectionReasons = computed<Map<string, string>>(() => {
+  const reasons = new Map<string, string>();
   for (const event of caseData.value?.events ?? []) {
     if (event.kind !== "attribution") continue;
     const payload = asRecord(event.payload);
-    if (typeof payload.attributionId !== "string") continue;
-
-    const existing = byId.get(payload.attributionId);
-    const category =
-      typeof payload.category === "string"
-        ? payload.category
-        : (existing?.category ?? "");
-    const hypothesis =
-      typeof payload.hypothesis === "string"
-        ? payload.hypothesis
-        : (existing?.hypothesis ?? "");
-    const status: Proposal["status"] =
-      payload.action === "confirmed"
-        ? "confirmed"
-        : payload.action === "rejected"
-          ? "rejected"
-          : "proposed";
-
-    byId.set(payload.attributionId, {
-      id: payload.attributionId,
-      category,
-      hypothesis,
-      status,
-      createdAt: existing?.createdAt ?? event.createdAt,
-    });
+    if (
+      typeof payload.attributionId === "string" &&
+      typeof payload.reason === "string" &&
+      payload.reason !== ""
+    ) {
+      reasons.set(payload.attributionId, payload.reason);
+    }
   }
-  return Array.from(byId.values()).reverse();
+  return reasons;
 });
 
-const proposedAttributions = computed(() =>
-  proposals.value.filter((proposal) => proposal.status === "proposed"),
-);
+const attributionStatusTone: Record<AttributionStatus, Tone> = {
+  proposed: "warning",
+  confirmed: "success",
+  rejected: "danger",
+};
+
+function rejectionReasonFor(attributionId: string): string {
+  return rejectionReasons.value.get(attributionId) ?? "";
+}
 
 const timeline = computed<TimelineEntry[]>(() =>
   (caseData.value?.events ?? []).map((event) => {
@@ -314,8 +319,14 @@ const timeline = computed<TimelineEntry[]>(() =>
     }
 
     if (event.kind === "attribution") {
+      // Worker event shapes: submit → proposedBy; confirm → confirmedBy;
+      // reject → reason. No explicit action field.
       const action =
-        typeof payload.action === "string" ? payload.action : "submitted";
+        typeof payload.confirmedBy === "string"
+          ? "confirmed"
+          : typeof payload.reason === "string"
+            ? "rejected"
+            : "submitted";
       const category =
         typeof payload.category === "string" ? payload.category : "";
       const reason =
@@ -433,6 +444,47 @@ function payloadSummary(payload: unknown): string {
   }
 }
 
+interface EvidenceStep {
+  step: string;
+  evidence: unknown;
+}
+
+/** Agent evidence is {refs, steps}; human evidence is arbitrary JSON. */
+function evidenceRefs(evidence: unknown): string[] {
+  const record = asRecord(evidence);
+  if (!Array.isArray(record.refs)) return [];
+  return record.refs.filter((ref): ref is string => typeof ref === "string");
+}
+
+function evidenceSteps(evidence: unknown): EvidenceStep[] {
+  const record = asRecord(evidence);
+  if (!Array.isArray(record.steps)) return [];
+  const steps: EvidenceStep[] = [];
+  for (const item of record.steps) {
+    const entry = asRecord(item);
+    if (typeof entry.step === "string") {
+      steps.push({ step: entry.step, evidence: entry.evidence });
+    }
+  }
+  return steps;
+}
+
+function evidenceText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function hasEvidence(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") return value.trim() !== "";
+  return true;
+}
+
 function errorKeyFor(error: unknown): string {
   if (error instanceof ApiError && KNOWN_ERRORS.has(error.code)) {
     return `page.caseDetail.errors.${error.code}`;
@@ -529,12 +581,31 @@ async function loadSnapshots() {
   }
 }
 
+async function loadAttributions() {
+  const id = caseId.value;
+  if (id === "") return;
+
+  attributionsLoading.value = true;
+  attributionsErrorKey.value = null;
+  try {
+    attributions.value = await apiAction<AttributionDto[]>("attribution.list", {
+      caseId: id,
+    });
+  } catch (error) {
+    attributionsErrorKey.value = errorKeyFor(error);
+    attributions.value = [];
+  } finally {
+    attributionsLoading.value = false;
+  }
+}
+
 async function runAction(
   key: string,
   action: string,
   input: Record<string, unknown>,
   notice: string,
   reloadSnapshots = false,
+  reloadAttributions = false,
 ): Promise<void> {
   if (busy.value !== null) return;
 
@@ -543,8 +614,12 @@ async function runAction(
   noticeKey.value = null;
   try {
     await apiAction(action, input);
+    // confirm/reject responses omit pendingAttribution, so always refetch
+    // instead of patching the card from the action output.
     await loadDetail(false);
     if (reloadSnapshots) await loadSnapshots();
+    if (reloadAttributions) await loadAttributions();
+    noticeTone.value = "success";
     noticeKey.value = notice;
   } catch (error) {
     actionErrorKey.value = errorKeyFor(error);
@@ -595,6 +670,8 @@ async function submitAttribution() {
     "case.submitAttribution",
     input,
     "page.caseDetail.notices.attributionSubmitted",
+    false,
+    true,
   );
   if (actionErrorKey.value === null) {
     attributionForm.hypothesis = "";
@@ -602,24 +679,81 @@ async function submitAttribution() {
   }
 }
 
-function confirmProposal(proposal: Proposal) {
-  if (caseData.value === null) return;
+function confirmAttribution() {
+  if (!canConfirmAttribution.value || caseData.value === null) return;
   void runAction(
-    `confirm:${proposal.id}`,
+    "confirm-attribution",
     "case.confirmAttribution",
-    { caseId: caseData.value.id, attributionId: proposal.id },
+    { caseId: caseData.value.id },
     "page.caseDetail.notices.attributionConfirmed",
+    false,
+    true,
   );
 }
 
-function rejectProposal(proposal: Proposal) {
-  if (caseData.value === null) return;
-  void runAction(
-    `reject:${proposal.id}`,
-    "case.rejectAttribution",
-    { caseId: caseData.value.id, attributionId: proposal.id },
-    "page.caseDetail.notices.attributionRejected",
-  );
+function openReject() {
+  if (!canMutate.value) return;
+  rejectReason.value = "";
+  rejectErrorKey.value = null;
+  rejectOpen.value = true;
+}
+
+function closeReject() {
+  if (rejectSubmitting.value) return;
+  rejectOpen.value = false;
+}
+
+async function submitReject() {
+  const current = caseData.value;
+  if (current === null || rejectSubmitting.value) return;
+
+  const reason = rejectReason.value.trim();
+  if (reason === "") {
+    rejectErrorKey.value = "page.caseDetail.attribution.rejectReasonRequired";
+    return;
+  }
+
+  rejectSubmitting.value = true;
+  rejectErrorKey.value = null;
+  actionErrorKey.value = null;
+  noticeKey.value = null;
+  try {
+    await apiAction("case.rejectAttribution", {
+      caseId: current.id,
+      reason,
+    });
+    rejectOpen.value = false;
+    await Promise.all([loadDetail(false), loadAttributions()]);
+    noticeTone.value = "success";
+    noticeKey.value = "page.caseDetail.notices.attributionRejected";
+  } catch (error) {
+    rejectErrorKey.value = errorKeyFor(error);
+  } finally {
+    rejectSubmitting.value = false;
+  }
+}
+
+async function runAttribution() {
+  const current = caseData.value;
+  if (current === null || busy.value !== null || !canRunAttribution.value) return;
+
+  busy.value = "run-attribution";
+  actionErrorKey.value = null;
+  noticeKey.value = null;
+  try {
+    const result = await apiAction<{ enqueued: boolean }>("attribution.run", {
+      caseId: current.id,
+    });
+    noticeTone.value = result.enqueued ? "success" : "warning";
+    noticeKey.value = result.enqueued
+      ? "page.caseDetail.notices.attributionRunEnqueued"
+      : "page.caseDetail.notices.attributionRunNotEnqueued";
+    await Promise.all([loadDetail(false), loadAttributions()]);
+  } catch (error) {
+    actionErrorKey.value = errorKeyFor(error);
+  } finally {
+    busy.value = null;
+  }
 }
 
 async function captureSnapshot() {
@@ -659,7 +793,13 @@ function resetForRoute() {
   errorKey.value = null;
   actionErrorKey.value = null;
   noticeKey.value = null;
+  noticeTone.value = "success";
   busy.value = null;
+  attributions.value = [];
+  attributionsErrorKey.value = null;
+  rejectOpen.value = false;
+  rejectReason.value = "";
+  rejectErrorKey.value = null;
   snapshots.value = [];
   snapshotsErrorKey.value = null;
   expandedSnapshotId.value = null;
@@ -692,12 +832,14 @@ onMounted(() => {
   void loadDetail();
   void loadConnectors();
   void loadSnapshots();
+  void loadAttributions();
 });
 
 watch(caseId, () => {
   resetForRoute();
   void loadDetail();
   void loadSnapshots();
+  void loadAttributions();
 });
 </script>
 
@@ -771,8 +913,17 @@ watch(caseId, () => {
       <p v-if="actionErrorKey" class="page-alert" role="alert">
         {{ t(actionErrorKey) }}
       </p>
-      <p v-if="noticeKey" class="page-notice" role="status">
+      <p
+        v-if="noticeKey"
+        class="page-notice"
+        :class="{ 'page-notice--warning': noticeTone === 'warning' }"
+        role="status"
+      >
         {{ t(noticeKey) }}
+      </p>
+
+      <p v-if="!canMutate" class="case-detail__hint">
+        {{ t("page.caseDetail.readOnlyHint") }}
       </p>
 
       <UiCard :title="t('page.caseDetail.sections.timeline')">
@@ -786,53 +937,113 @@ watch(caseId, () => {
         <p class="case-detail__hint">
           {{ t("page.caseDetail.transitions.hint") }}
         </p>
-        <div
-          v-if="transitionTargets.length > 0"
-          class="case-detail__transitions"
-        >
-          <UiButton
-            v-for="target in transitionTargets"
-            :key="target"
-            variant="secondary"
-            :disabled="busy !== null"
-            @click="transitionTo(target)"
+        <template v-if="canMutate">
+          <div
+            v-if="transitionTargets.length > 0"
+            class="case-detail__transitions"
           >
-            {{
-              busy === `transition:${target}`
-                ? t("page.caseDetail.transitions.pending")
-                : t("page.caseDetail.transitions.button", {
-                    status: t(`case.status.${target}`),
-                  })
-            }}
-          </UiButton>
-        </div>
-        <p v-else class="case-detail__hint">
-          {{ t("page.caseDetail.transitions.empty") }}
-        </p>
+            <UiButton
+              v-for="target in transitionTargets"
+              :key="target"
+              variant="secondary"
+              :disabled="busy !== null"
+              @click="transitionTo(target)"
+            >
+              {{
+                busy === `transition:${target}`
+                  ? t("page.caseDetail.transitions.pending")
+                  : t("page.caseDetail.transitions.button", {
+                      status: t(`case.status.${target}`),
+                    })
+              }}
+            </UiButton>
+          </div>
+          <p v-else class="case-detail__hint">
+            {{ t("page.caseDetail.transitions.empty") }}
+          </p>
+        </template>
       </UiCard>
 
       <UiCard :title="t('page.caseDetail.sections.attribution')">
         <section class="attribution-block">
           <h3>{{ t("page.caseDetail.attribution.current") }}</h3>
-          <template v-if="caseData.currentAttribution">
-            <p class="attribution-block__head">
+          <template v-if="currentAttribution">
+            <div class="attribution-block__head">
               <UiBadge tone="success">
-                {{ categoryLabel(caseData.currentAttribution.category) }}
+                {{ currentAttribution.category }}
               </UiBadge>
               <span
-                v-if="caseData.currentAttribution.confidence !== null"
-                class="case-detail__hint"
+                v-if="currentAttribution.confidence !== null"
+                class="attribution-confidence"
               >
                 {{
                   t("page.caseDetail.attribution.confidence", {
-                    value: caseData.currentAttribution.confidence,
+                    value: currentAttribution.confidence,
                   })
                 }}
               </span>
-            </p>
+              <span class="case-detail__hint">
+                {{
+                  t(
+                    `page.caseDetail.attribution.proposedBy.${currentAttribution.proposedBy}`,
+                  )
+                }}
+              </span>
+              <span class="case-detail__hint">
+                {{ formatDate(currentAttribution.createdAt) }}
+              </span>
+            </div>
             <p class="attribution-block__hypothesis">
-              {{ caseData.currentAttribution.hypothesis }}
+              {{ currentAttribution.hypothesis }}
             </p>
+            <details
+              v-if="hasEvidence(currentAttribution.evidence)"
+              class="attribution-evidence"
+            >
+              <summary>{{ t("page.caseDetail.attribution.evidence") }}</summary>
+              <div
+                v-if="evidenceRefs(currentAttribution.evidence).length > 0"
+                class="attribution-evidence__refs"
+              >
+                <UiBadge
+                  v-for="(ref, index) in evidenceRefs(currentAttribution.evidence)"
+                  :key="`${ref}-${index}`"
+                >
+                  {{ ref }}
+                </UiBadge>
+              </div>
+              <ol
+                v-if="evidenceSteps(currentAttribution.evidence).length > 0"
+                class="attribution-evidence__steps"
+              >
+                <li
+                  v-for="(step, index) in evidenceSteps(currentAttribution.evidence)"
+                  :key="`${step.step}-${index}`"
+                >
+                  <strong>{{ step.step }}</strong>
+                  <pre>{{ evidenceText(step.evidence) }}</pre>
+                </li>
+              </ol>
+              <pre
+                v-if="
+                  evidenceRefs(currentAttribution.evidence).length === 0 &&
+                  evidenceSteps(currentAttribution.evidence).length === 0
+                "
+                >{{ evidenceText(currentAttribution.evidence) }}</pre
+              >
+            </details>
+            <div
+              v-if="canRejectCurrentAttribution"
+              class="attribution-actions"
+            >
+              <UiButton
+                variant="danger"
+                :disabled="busy !== null"
+                @click="openReject"
+              >
+                {{ t("page.caseDetail.attribution.reject") }}
+              </UiButton>
+            </div>
           </template>
           <p v-else class="case-detail__hint">
             {{ t("page.caseDetail.attribution.noCurrent") }}
@@ -840,65 +1051,150 @@ watch(caseId, () => {
         </section>
 
         <section class="attribution-block">
-          <h3>{{ t("page.caseDetail.attribution.proposals") }}</h3>
-          <ul
-            v-if="proposedAttributions.length > 0"
-            class="attribution-list"
-          >
-            <li
-              v-for="proposal in proposedAttributions"
-              :key="proposal.id"
-              class="attribution-list__item"
+          <h3>{{ t("page.caseDetail.attribution.pending") }}</h3>
+          <template v-if="pendingAttribution">
+            <div class="attribution-block__head">
+              <UiBadge tone="warning">
+                {{ pendingAttribution.category }}
+              </UiBadge>
+              <span
+                v-if="pendingAttribution.confidence !== null"
+                class="attribution-confidence"
+              >
+                {{
+                  t("page.caseDetail.attribution.confidence", {
+                    value: pendingAttribution.confidence,
+                  })
+                }}
+              </span>
+              <span class="case-detail__hint">
+                {{
+                  t(
+                    `page.caseDetail.attribution.proposedBy.${pendingAttribution.proposedBy}`,
+                  )
+                }}
+              </span>
+              <span class="case-detail__hint">
+                {{ formatDate(pendingAttribution.createdAt) }}
+              </span>
+            </div>
+            <p class="attribution-block__hypothesis">
+              {{ pendingAttribution.hypothesis }}
+            </p>
+            <details
+              v-if="hasEvidence(pendingAttribution.evidence)"
+              class="attribution-evidence"
             >
-              <div class="attribution-list__main">
-                <div class="attribution-list__head">
-                  <UiBadge>{{ categoryLabel(proposal.category) }}</UiBadge>
-                  <span class="case-detail__hint">
-                    {{ formatDate(proposal.createdAt) }}
-                  </span>
-                </div>
-                <p class="attribution-list__hypothesis">
-                  {{ proposal.hypothesis }}
-                </p>
-              </div>
-              <div class="attribution-list__actions">
-                <UiButton
-                  variant="secondary"
-                  :disabled="busy !== null || !canConfirmAttribution"
-                  @click="confirmProposal(proposal)"
+              <summary>{{ t("page.caseDetail.attribution.evidence") }}</summary>
+              <div
+                v-if="evidenceRefs(pendingAttribution.evidence).length > 0"
+                class="attribution-evidence__refs"
+              >
+                <UiBadge
+                  v-for="(ref, index) in evidenceRefs(pendingAttribution.evidence)"
+                  :key="`${ref}-${index}`"
                 >
-                  {{
-                    busy === `confirm:${proposal.id}`
-                      ? t("page.caseDetail.attribution.confirming")
-                      : t("page.caseDetail.attribution.confirm")
-                  }}
-                </UiButton>
-                <UiButton
-                  variant="danger"
-                  :disabled="busy !== null"
-                  @click="rejectProposal(proposal)"
-                >
-                  {{
-                    busy === `reject:${proposal.id}`
-                      ? t("page.caseDetail.attribution.rejecting")
-                      : t("page.caseDetail.attribution.reject")
-                  }}
-                </UiButton>
+                  {{ ref }}
+                </UiBadge>
               </div>
-            </li>
-          </ul>
+              <ol
+                v-if="evidenceSteps(pendingAttribution.evidence).length > 0"
+                class="attribution-evidence__steps"
+              >
+                <li
+                  v-for="(step, index) in evidenceSteps(pendingAttribution.evidence)"
+                  :key="`${step.step}-${index}`"
+                >
+                  <strong>{{ step.step }}</strong>
+                  <pre>{{ evidenceText(step.evidence) }}</pre>
+                </li>
+              </ol>
+              <pre
+                v-if="
+                  evidenceRefs(pendingAttribution.evidence).length === 0 &&
+                  evidenceSteps(pendingAttribution.evidence).length === 0
+                "
+                >{{ evidenceText(pendingAttribution.evidence) }}</pre
+              >
+            </details>
+            <div v-if="canMutate && isTriaged" class="attribution-actions">
+              <UiButton
+                variant="secondary"
+                :disabled="busy !== null"
+                @click="confirmAttribution"
+              >
+                {{
+                  busy === "confirm-attribution"
+                    ? t("page.caseDetail.attribution.confirming")
+                    : t("page.caseDetail.attribution.confirm")
+                }}
+              </UiButton>
+              <UiButton
+                variant="danger"
+                :disabled="busy !== null"
+                @click="openReject"
+              >
+                {{ t("page.caseDetail.attribution.reject") }}
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                :disabled="busy !== null"
+                @click="runAttribution"
+              >
+                {{
+                  busy === "run-attribution"
+                    ? t("page.caseDetail.attribution.running")
+                    : t("page.caseDetail.attribution.rerun")
+                }}
+              </UiButton>
+            </div>
+            <p v-if="canMutate && !isTriaged" class="case-detail__hint">
+              {{ t("page.caseDetail.attribution.confirmNeedsTriaged") }}
+            </p>
+          </template>
           <p v-else class="case-detail__hint">
-            {{ t("page.caseDetail.attribution.noProposals") }}
-          </p>
-          <p
-            v-if="proposedAttributions.length > 0 && !canConfirmAttribution"
-            class="case-detail__hint"
-          >
-            {{ t("page.caseDetail.attribution.confirmNeedsTriaged") }}
+            {{ t("page.caseDetail.attribution.noPending") }}
           </p>
         </section>
 
-        <section v-if="canSubmitAttribution" class="attribution-block">
+        <p
+          v-if="latestRunFailed"
+          class="page-alert attribution-run-error"
+          role="alert"
+        >
+          {{ t(runFailureKey) }}
+        </p>
+
+        <section
+          v-if="
+            !currentAttribution &&
+            !pendingAttribution &&
+            (canMutate || latestRunFailed)
+          "
+          class="attribution-block"
+        >
+          <h3>{{ t("page.caseDetail.attribution.runTitle") }}</h3>
+          <template v-if="canMutate">
+            <div v-if="canRunAttribution" class="attribution-actions">
+              <UiButton
+                variant="secondary"
+                :disabled="busy !== null"
+                @click="runAttribution"
+              >
+                {{
+                  busy === "run-attribution"
+                    ? t("page.caseDetail.attribution.running")
+                    : t("page.caseDetail.attribution.run")
+                }}
+              </UiButton>
+            </div>
+            <p v-else class="case-detail__hint">
+              {{ t("page.caseDetail.attribution.runNeedsTriaged") }}
+            </p>
+          </template>
+        </section>
+
+        <section v-if="canMutate" class="attribution-block">
           <h3>{{ t("page.caseDetail.attribution.submitTitle") }}</h3>
           <form class="attribution-form" @submit.prevent="submitAttribution">
             <div class="field">
@@ -964,70 +1260,142 @@ watch(caseId, () => {
             </div>
           </form>
         </section>
-        <p v-else class="case-detail__hint">
-          {{ t("page.caseDetail.attribution.notSubmittable") }}
-        </p>
+
+        <details class="attribution-history">
+          <summary class="attribution-history__summary">
+            {{ t("page.caseDetail.attribution.history") }}
+            <span
+              v-if="attributions.length > 0"
+              class="attribution-history__count"
+            >
+              {{ attributions.length }}
+            </span>
+          </summary>
+          <p v-if="attributionsErrorKey" class="page-alert" role="alert">
+            {{ t(attributionsErrorKey) }}
+          </p>
+          <p
+            v-else-if="attributionsLoading && attributions.length === 0"
+            class="case-detail__hint"
+          >
+            {{ t("page.caseDetail.attribution.historyLoading") }}
+          </p>
+          <p v-else-if="attributions.length === 0" class="case-detail__hint">
+            {{ t("page.caseDetail.attribution.historyEmpty") }}
+          </p>
+          <ul v-else class="attribution-list">
+            <li
+              v-for="entry in attributions"
+              :key="entry.id"
+              class="attribution-list__item"
+            >
+              <div class="attribution-list__main">
+                <div class="attribution-list__head">
+                  <UiBadge>{{ entry.category }}</UiBadge>
+                  <UiBadge :tone="attributionStatusTone[entry.status]">
+                    {{ t(`page.caseDetail.attribution.status.${entry.status}`) }}
+                  </UiBadge>
+                  <span
+                    v-if="entry.confidence !== null"
+                    class="case-detail__hint"
+                  >
+                    {{
+                      t("page.caseDetail.attribution.confidence", {
+                        value: entry.confidence,
+                      })
+                    }}
+                  </span>
+                  <span class="case-detail__hint">
+                    {{
+                      t(
+                        `page.caseDetail.attribution.proposedBy.${entry.proposedBy}`,
+                      )
+                    }}
+                  </span>
+                  <span class="case-detail__hint">
+                    {{ formatDate(entry.createdAt) }}
+                  </span>
+                </div>
+                <p class="attribution-list__hypothesis">
+                  {{ entry.hypothesis }}
+                </p>
+                <p
+                  v-if="
+                    entry.status === 'rejected' &&
+                    rejectionReasonFor(entry.id) !== ''
+                  "
+                  class="attribution-list__reason"
+                >
+                  {{
+                    t("page.caseDetail.attribution.historyRejectedReason", {
+                      reason: rejectionReasonFor(entry.id),
+                    })
+                  }}
+                </p>
+              </div>
+            </li>
+          </ul>
+        </details>
       </UiCard>
 
       <UiCard :title="t('page.caseDetail.sections.snapshots')">
-        <form class="snapshot-capture" @submit.prevent="captureSnapshot">
-          <div class="field">
-            <label for="snapshot-connector">
-              {{ t("page.caseDetail.snapshots.connector") }}
-            </label>
-            <select
-              id="snapshot-connector"
-              v-model="captureForm.connectorId"
-              class="ui-select"
-              :disabled="busy !== null || connectors.length === 0"
-            >
-              <option value="" disabled>
-                {{ t("page.caseDetail.snapshots.connectorPlaceholder") }}
-              </option>
-              <option
-                v-for="connector in connectors"
-                :key="connector.id"
-                :value="connector.id"
+        <template v-if="canMutate">
+          <form class="snapshot-capture" @submit.prevent="captureSnapshot">
+            <div class="field">
+              <label for="snapshot-connector">
+                {{ t("page.caseDetail.snapshots.connector") }}
+              </label>
+              <select
+                id="snapshot-connector"
+                v-model="captureForm.connectorId"
+                class="ui-select"
+                :disabled="busy !== null || connectors.length === 0"
               >
-                {{ connector.name }} ({{ connector.type }})
-              </option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="snapshot-query">
-              {{ t("page.caseDetail.snapshots.query") }}
-            </label>
-            <UiInput
-              id="snapshot-query"
-              v-model="captureForm.query"
-              :disabled="busy !== null"
-            />
-          </div>
-          <UiButton
-            type="submit"
-            :disabled="
-              busy !== null ||
-              captureForm.connectorId === '' ||
-              captureForm.query.trim() === ''
-            "
-          >
-            {{
-              busy === "capture"
-                ? t("page.caseDetail.snapshots.capturing")
-                : t("page.caseDetail.snapshots.capture")
-            }}
-          </UiButton>
-        </form>
+                <option value="" disabled>
+                  {{ t("page.caseDetail.snapshots.connectorPlaceholder") }}
+                </option>
+                <option
+                  v-for="connector in connectors"
+                  :key="connector.id"
+                  :value="connector.id"
+                >
+                  {{ connector.name }} ({{ connector.type }})
+                </option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="snapshot-query">
+                {{ t("page.caseDetail.snapshots.query") }}
+              </label>
+              <UiInput
+                id="snapshot-query"
+                v-model="captureForm.query"
+                :disabled="busy !== null"
+              />
+            </div>
+            <UiButton
+              type="submit"
+              :disabled="
+                busy !== null ||
+                captureForm.connectorId === '' ||
+                captureForm.query.trim() === ''
+              "
+            >
+              {{
+                busy === "capture"
+                  ? t("page.caseDetail.snapshots.capturing")
+                  : t("page.caseDetail.snapshots.capture")
+              }}
+            </UiButton>
+          </form>
 
-        <p v-if="connectorsErrorKey" class="case-detail__hint">
-          {{ t(connectorsErrorKey) }}
-        </p>
-        <p
-          v-else-if="connectors.length === 0"
-          class="case-detail__hint"
-        >
-          {{ t("page.caseDetail.snapshots.noConnectors") }}
-        </p>
+          <p v-if="connectorsErrorKey" class="case-detail__hint">
+            {{ t(connectorsErrorKey) }}
+          </p>
+          <p v-else-if="connectors.length === 0" class="case-detail__hint">
+            {{ t("page.caseDetail.snapshots.noConnectors") }}
+          </p>
+        </template>
 
         <p v-if="snapshotsErrorKey" class="page-alert" role="alert">
           {{ t(snapshotsErrorKey) }}
@@ -1076,6 +1444,67 @@ watch(caseId, () => {
         </div>
       </UiCard>
     </template>
+
+    <Teleport to="body">
+      <div v-if="rejectOpen" class="modal-backdrop" @click.self="closeReject">
+        <div
+          class="modal"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t('page.caseDetail.attribution.rejectTitle')"
+        >
+          <header class="modal__header">
+            <h2>{{ t("page.caseDetail.attribution.rejectTitle") }}</h2>
+            <UiButton variant="ghost" @click="closeReject">
+              {{ t("page.caseDetail.attribution.close") }}
+            </UiButton>
+          </header>
+          <p class="modal__subtitle">
+            {{ t("page.caseDetail.attribution.rejectSubtitle") }}
+          </p>
+          <form class="reject-form" @submit.prevent="submitReject">
+            <div class="field">
+              <label for="attribution-reject-reason">
+                {{ t("page.caseDetail.attribution.rejectReason") }}
+              </label>
+              <textarea
+                id="attribution-reject-reason"
+                v-model="rejectReason"
+                class="ui-textarea"
+                rows="3"
+                :placeholder="
+                  t('page.caseDetail.attribution.rejectReasonPlaceholder')
+                "
+                :disabled="rejectSubmitting"
+              />
+            </div>
+            <p v-if="rejectErrorKey" class="page-alert" role="alert">
+              {{ t(rejectErrorKey) }}
+            </p>
+            <footer class="modal__footer">
+              <UiButton
+                variant="secondary"
+                :disabled="rejectSubmitting"
+                @click="closeReject"
+              >
+                {{ t("page.caseDetail.attribution.cancel") }}
+              </UiButton>
+              <UiButton
+                type="submit"
+                variant="danger"
+                :disabled="rejectSubmitting || rejectReason.trim() === ''"
+              >
+                {{
+                  rejectSubmitting
+                    ? t("page.caseDetail.attribution.rejecting")
+                    : t("page.caseDetail.attribution.rejectSubmit")
+                }}
+              </UiButton>
+            </footer>
+          </form>
+        </div>
+      </div>
+    </Teleport>
   </section>
 </template>
 
@@ -1125,6 +1554,11 @@ watch(caseId, () => {
   color: var(--fg);
   font-size: 0.85rem;
   line-height: 1.4;
+}
+
+.page-notice--warning {
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .case-detail__headline {
@@ -1256,9 +1690,92 @@ watch(caseId, () => {
   gap: 0.5rem;
 }
 
-.attribution-list__actions {
+.attribution-confidence {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.attribution-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.attribution-run-error {
+  margin-bottom: 1rem;
+}
+
+.attribution-evidence {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+}
+
+.attribution-evidence summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+}
+
+.attribution-evidence__refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+
+.attribution-evidence__steps {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.attribution-evidence__steps pre,
+.attribution-evidence > pre {
+  max-height: 240px;
+  margin: 0.3rem 0 0;
+  padding: 0.55rem 0.65rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.attribution-list__reason {
+  margin: 0.35rem 0 0;
+  color: var(--danger);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.attribution-history {
+  margin-top: 0.5rem;
+}
+
+.attribution-history__summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.attribution-history[open] .attribution-history__summary {
+  margin-bottom: 0.75rem;
+}
+
+.attribution-history__count {
+  margin-left: 0.35rem;
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.attribution-history .attribution-list {
+  margin-top: 0.75rem;
 }
 
 .attribution-form,
@@ -1346,5 +1863,55 @@ watch(caseId, () => {
 
 .snapshot-diff__header h3 {
   margin: 0;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 60%);
+}
+
+.modal {
+  width: min(440px, 100%);
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+}
+
+.modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.modal__header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.modal__subtitle {
+  margin: 0.5rem 0 1rem;
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.reject-form {
+  display: grid;
+  gap: 0.9rem;
 }
 </style>
