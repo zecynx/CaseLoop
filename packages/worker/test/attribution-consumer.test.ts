@@ -435,11 +435,12 @@ describe("attribution consumer", () => {
     });
   });
 
-  it("marks the run failed and rethrows on an unexpected error", async () => {
+  it("keeps a completed run when a late write fails and rethrows", async () => {
     const caseId = await insertCase();
     await createLlmProvider();
 
-    // Fail only the timeline insert, which happens after the attribution row.
+    // Fail only the timeline insert, which happens after the run was marked
+    // completed. The catch must not downgrade that completed run to failed.
     const flakyDb = new Proxy(db, {
       get(target, property, receiver) {
         if (property === "insert") {
@@ -464,8 +465,15 @@ describe("attribution consumer", () => {
     ).rejects.toThrow("boom");
 
     const [run] = await runsOf(caseId);
-    expect(run?.status).toBe("failed");
+    expect(run?.status).toBe("completed");
     expect(run?.finishedAt).toBeInstanceOf(Date);
+
+    // The proposal is live and linked; a retry can produce a duplicate
+    // attribution, which remains accepted at-least-once semantics. The guard
+    // only fixes the run being mislabeled as failed.
+    const [attribution] = await db.select().from(attributions);
+    expect(attribution?.id).toBe(run?.attributionId);
+    expect(attribution?.status).toBe("proposed");
   });
 
   it("is tenant scoped for a case with a foreign tenant", async () => {

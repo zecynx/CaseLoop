@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { findCase, eventActor } from "../actions/case";
 import { findLlmProvider } from "../actions/llm-provider";
 import type { Actor } from "../actions/types";
@@ -306,7 +306,12 @@ export async function processAttributionMessage(
             ? {}
             : { steps: JSON.stringify(stepResults) }),
         })
-        .where(eq(attributionRuns.id, runId));
+        .where(
+          and(
+            eq(attributionRuns.id, runId),
+            eq(attributionRuns.status, "running"),
+          ),
+        );
     } catch (markError) {
       console.error("attribution: failed to mark run failed", markError);
     }
