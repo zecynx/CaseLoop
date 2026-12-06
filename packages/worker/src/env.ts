@@ -4,6 +4,12 @@ export interface EnrichQueueMessage {
   tenantId: string;
 }
 
+/** Body of the CASE_PATROL queue message produced by the patrol dispatcher. */
+export interface PatrolQueueMessage {
+  taskId: string;
+  tenantId: string;
+}
+
 export interface Env {
   DB: D1Database;
   SESSIONS: KVNamespace;
@@ -12,6 +18,10 @@ export interface Env {
   CREDENTIAL_KEY?: string;
   /** Queue produced by case.create and consumed by the enrichment agent. */
   CASE_ENRICH?: Queue<EnrichQueueMessage>;
+  /** Queue produced by the patrol dispatcher and consumed by the patrol agent. */
+  CASE_PATROL?: Queue<PatrolQueueMessage>;
+  /** Workers AI binding for LLM judging; rules run without it. */
+  AI?: Ai;
   /**
    * Test-only binding: drizzle migrations injected by vitest.config.ts via
    * `readD1Migrations`, then applied by each test file's `beforeAll`.

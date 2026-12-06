@@ -241,3 +241,91 @@ export const trustPolicies = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.action] })],
 );
+
+export type LlmPurpose = "patrol" | "attribution" | "description";
+export type LlmProviderType = "openai_compat" | "workers_ai";
+
+export const llmProviders = sqliteTable("llm_providers", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull(),
+  name: text("name").notNull(),
+  purpose: text("purpose", {
+    enum: ["patrol", "attribution", "description"],
+  }).notNull(),
+  type: text("type", { enum: ["openai_compat", "workers_ai"] }).notNull(),
+  baseUrl: text("base_url"), // nullable；openai_compat 必填
+  model: text("model").notNull(),
+  apiKey: text("api_key"), // enc:v1:…，nullable
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const patrolQueries = sqliteTable(
+  "patrol_queries",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    query: text("query").notNull(),
+    layer: text("layer").notNull(), // 分层标签，1..50 字符
+    createdAt: createdAt(),
+  },
+  (t) => [index("patrol_queries_tenant_layer_idx").on(t.tenantId, t.layer)],
+);
+
+export const patrolTasks = sqliteTable(
+  "patrol_tasks",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    name: text("name").notNull(),
+    connectorId: text("connector_id").notNull(), // 无 FK：connector 删除后 run 记失败
+    layers: text("layers").notNull(), // JSON 数组
+    intervalMinutes: integer("interval_minutes").notNull().default(60),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    ruleConfig: text("rule_config"), // JSON，nullable
+    llmJudge: integer("llm_judge", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    sampleSize: integer("sample_size").notNull().default(10),
+    llmThreshold: integer("llm_threshold").notNull().default(2), // 0-3 分制，平均分 < 阈值判命中
+    lastRunAt: integer("last_run_at", { mode: "timestamp" }),
+    nextRunAt: integer("next_run_at", { mode: "timestamp" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("patrol_tasks_enabled_next_run_at_idx").on(t.enabled, t.nextRunAt),
+  ],
+);
+
+export type PatrolRunStatus = "running" | "completed" | "failed";
+
+export const patrolRuns = sqliteTable("patrol_runs", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull(),
+  taskId: text("task_id").notNull(),
+  status: text("status", {
+    enum: ["running", "completed", "failed"],
+  }).notNull(),
+  stats: text("stats"), // JSON，nullable
+  startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+  finishedAt: integer("finished_at", { mode: "timestamp" }),
+  createdAt: createdAt(),
+});
+
+export const patrolHits = sqliteTable(
+  "patrol_hits",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    runId: text("run_id").notNull(),
+    taskId: text("task_id").notNull(),
+    query: text("query").notNull(),
+    rule: text("rule").notNull(),
+    detail: text("detail").notNull(), // JSON
+    caseId: text("case_id"), // null = trust confirm 时未开 case
+    createdAt: createdAt(),
+  },
+  (t) => [index("patrol_hits_tenant_created_idx").on(t.tenantId, t.createdAt)],
+);
