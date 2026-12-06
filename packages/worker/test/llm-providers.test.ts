@@ -394,6 +394,36 @@ describe("llm provider actions", () => {
     expect(testAudits).toHaveLength(0);
   });
 
+  it("test invokes the injected fetch as a bare function, not a method (workerd Illegal invocation guard)", async () => {
+    const actor = makeActor(tenantA);
+    const created = await createProvider(actor);
+
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchFn = function (
+      this: unknown,
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) {
+      if (this !== undefined) {
+        throw new TypeError(
+          "Illegal invocation: function called with incorrect `this` reference.",
+        );
+      }
+      calls.push({ url: String(input), init: init ?? {} });
+      return Promise.resolve(
+        jsonResponse({
+          choices: [{ message: { role: "assistant", content: "ok" } }],
+        }),
+      );
+    } as unknown as typeof fetch;
+
+    await expect(
+      run(actor, "llmProvider.test", { id: created.id }, { fetchFn }),
+    ).resolves.toEqual({ ok: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://api.example.com/v1/chat/completions");
+  });
+
   it("test routes workers_ai through env.AI.run", async () => {
     const actor = makeActor(tenantA);
     const created = await createProvider(actor, {

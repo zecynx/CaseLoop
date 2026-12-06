@@ -42,6 +42,8 @@ POST /api/actions/llmProvider.test  {"id":"9d1e5c15-…"}
 → HTTP 502 {"error":"llm_call_failed"}          # 见「发现的问题」
 ```
 
+> Task 10 修复后，同一条 `llmProvider.test` 调用返回 `HTTP 200 {"ok":true}`，stub 也收到了 `/chat/completions`；复核证据见 §10。
+
 provider 的 DTO 不返回 apiKey；`hasApiKey` 为 `true`，数据库中的 `api_key` 是 `enc:v1:…` 密文（长度为密文，不是明文）。
 
 **这一项没有按预期成功**：同一个 `baseUrl` 用 `curl POST /v1/chat/completions` 可以直接拿到 200；但 worker 发出的请求没有到达 stub（stub 日志中没有任何 `/chat/completions` 记录）。根因见文末「发现的问题（concern）」。
@@ -162,6 +164,8 @@ stats={"queries":3,"hits":2,"casesCreated":1,"deduped":1,"errors":0,"llmError":"
 
 同一节的健康 provider 路径没有跑通：重新启用上面的 stub provider 后再运行，stub 没有收到任何 `/chat/completions` 请求，run 统计为 `{"…","llmError":"llm_call_failed"}`。见 concern。
 
+> 以上是缺陷发生时的降级记录，保留作为该故障模式的正确行为证据。Task 10 修复后，健康 provider 路径已实测通过（判定 + 描述均到达 stub），证据见 §10；「provider 未配置」时的 `llm_not_configured` 降级语义不变。
+
 ## 7. Dispatcher cron 与防重复派发
 
 把任务 `next_run_at` 改到过去（本地走查专用），连续调用两次 `*/5 * * * *` 的本地 scheduled：
@@ -222,7 +226,80 @@ llmProvider.*：llmProvider.create/list/update/delete/test
 
 M3 的 24 个动作 + 11 个巡检动作 + 5 个 LLM Provider 动作 = 40。
 
-## 发现的问题（concern）
+## 10. 修复复核：LLM HTTP 调用（Task 10）
+
+**修复内容**
+
+- `packages/worker/src/actions/llm-provider.ts`：改为 `const fetchImpl = ctx.fetchFn; await fetchImpl(...)`。
+- `packages/worker/src/domain/llm.ts`：改为 `const fetchImpl = deps.fetchFn; await fetchImpl(...)`。
+
+两处都先用局部变量引用、再以裸函数调用，与 `connector/rest.ts` 的 `fetchSearch(fetchFn, ...)` 约定一致；不再以属性方法形式调用全局 `fetch`（`grep -rn "\.fetchFn(" packages/worker/src` 只剩说明性注释，没有调用）。
+
+**回归测试**
+
+新增的 stub 是普通函数而不是箭头函数：一旦被当作方法调用（`this !== undefined`）就抛出 `Illegal invocation`，因此能复现 workerd 的限制。
+
+```text
+pnpm --filter worker exec vitest run test/llm.test.ts test/llm-providers.test.ts
+→ 修复后：Test Files 2 passed (2), Tests 38 passed (38)
+
+# 仅回退两处 src 修改（git stash）后重跑同一命令：
+FAIL test/llm.test.ts > judgeRelevance > invokes the injected fetch as a bare function, not a method (workerd Illegal invocation guard)
+FAIL test/llm-providers.test.ts > llm provider actions > test invokes the injected fetch as a bare function, not a method (workerd Illegal invocation guard)
+→ Test Files 2 failed (2), Tests 2 failed | 36 passed (38)
+```
+
+全量校验：
+
+```text
+pnpm --filter worker test
+→ Test Files 29 passed (29), Tests 243 passed (243)
+pnpm --filter worker exec tsc --noEmit
+→ （无输出，退出码 0）
+```
+
+**`wrangler dev` 实测**
+
+环境：隔离的本地持久化目录（重新执行 `0000`–`0003` 迁移，避免复用既有走查数据），`wrangler dev --port 8787`，本地 OpenAI 兼容 stub `http://127.0.0.1:8901`（`POST /v1/chat/completions` 与 `GET /search`）。
+
+```text
+POST /api/auth/register {"email":"m4-fix@caseloop.test", ...} → {"ok":true}
+POST /api/actions/llmProvider.create
+{"name":"M4 Live Stub LLM","purpose":"patrol","type":"openai_compat",
+ "baseUrl":"http://127.0.0.1:8901/v1","model":"stub-chat","apiKey":"stub-key"}
+→ {"id":"ce92fd7d-…","hasApiKey":true,"enabled":true}
+
+POST /api/actions/llmProvider.test {"id":"ce92fd7d-…"}
+→ HTTP 200 {"ok":true}
+
+stub 日志：
+2026-12-06T03:14:33.140Z POST /v1/chat/completions
+body={"model":"stub-chat","messages":[{"role":"user","content":"ping"}],"max_tokens":8}
+```
+
+巡检 LLM 判定 / 描述链路（stub 评分返回 `[0,0]`，描述返回固定中文文本）：
+
+```text
+POST /api/actions/patrolTask.run {"id":"d4af0c15-…"} → {"ok":true,"enqueued":true}
+POST /api/actions/patrolHit.list {"limit":10}
+→ [{"rule":"llm_low_relevance",
+    "detail":"LLM 相关性平均分 0.00（阈值 2，评分 0/0）","caseId":"fb90f34a-…"}]
+
+POST /api/actions/case.get {"id":"fb90f34a-…"}
+→ {"source":"patrol","description":"M4 修复验证：巡检 LLM 描述成功", ...}
+
+stub 日志（两次调用均到达）：
+… POST /v1/chat/completions  system=相关性评分，user=```json {"query":"蓝牙耳机","items":[…]}```
+… POST /v1/chat/completions  system=异常描述，user=```json {"query":"蓝牙耳机","hits":[…]}```
+
+select status, stats from patrol_runs order by started_at desc limit 1;
+→ status=completed
+  stats={"queries":1,"hits":1,"casesCreated":1,"deduped":0,"errors":0}
+```
+
+`wrangler dev` 日志中没有 `Illegal invocation`（`grep -ci "illegal invocation" → 0`）。结论：§2 的 `llmProvider.test` 502 与 §6 健康 provider 的 `llmError:"llm_call_failed"` 都是该缺陷的表现；修复后 happy path 已通过，而 §6 中 provider 未配置时的降级行为保持不变。
+
+## 发现的问题（concern，已在 Task 10 修复）
 
 ### LLM HTTP 调用在 Workers 运行时触发 `Illegal invocation`
 
@@ -256,7 +333,7 @@ TypeError: Illegal invocation: function called with incorrect `this` reference.
 **影响与建议**
 
 - 影响 `llmProvider.test` 页面/动作，以及所有 `openai_compat` 的巡检 LLM 判定与描述；workers_ai 走 `env.AI` binding，不走该 fetch 路径（本次未验证）。
-- 建议在调用前取局部变量（`const fetchFn = ctx.fetchFn; await fetchFn(...)`）或使用 `ctx.fetchFn.call(globalThis, ...)`；修复后应补一个在 workers 运行时调用真实/受控 fetch 的回归测试。按 Task 10 约束，本次**未修改生产代码**，留给 final review 决定修复。
+- **修复（2026-12-06，Task 10）**：两处调用均改为先取局部变量再裸调用（与 `connector/rest.ts` 一致），并补充了「被当作方法调用即抛 `Illegal invocation`」的回归测试。`wrangler dev` 下 `llmProvider.test`、巡检判定与描述均已实测通过（§10）。修复前的「未修改生产代码」说明保留为历史记录。
 
 ## 结论
 
@@ -265,4 +342,4 @@ TypeError: Illegal invocation: function called with incorrect `this` reference.
 - LLM 未配置时规则照常、run 仍 completion，`stats.llmError` 记录降级原因，描述回退模板（Review Focus 1 验证通过）。
 - dispatcher 先推进 `nextRunAt` 再入队：连续两次 tick 只产生一条 run（Review Focus 4 验证通过）。
 - `/patrol` 与 `/admin/llm-providers` 路由可达（worker 构建产物与 Vite dev server 均 200），页面背后的动作已实测；浏览器级组件渲染未验证。
-- **发现 1 个生产级 concern：LLM fetch 的 `Illegal invocation`**，导致 `openai_compat` 的 `llmProvider.test` 与巡检 LLM 判定/描述在 workerd 中恒失败；未静默修复。其余链路无缺陷暴露。
+- **发现 1 个生产级 concern：LLM fetch 的 `Illegal invocation`**，导致 `openai_compat` 的 `llmProvider.test` 与巡检 LLM 判定/描述在 workerd 中恒失败；**已在 Task 10 修复并完成 workers 运行时实测（§10）**。其余链路无缺陷暴露。

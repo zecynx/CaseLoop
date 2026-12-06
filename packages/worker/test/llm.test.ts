@@ -33,6 +33,34 @@ function stubFetch(
   return { fetchFn, calls };
 }
 
+/**
+ * A fetch stub shaped like workerd's global fetch: it throws `Illegal
+ * invocation` when called as a method (`this !== undefined`) and only works as
+ * a bare function. The arrow-function stubs above ignore `this` entirely, so
+ * they cannot catch receiver-binding bugs like the one this guards.
+ */
+function thisCheckingFetch(
+  impl: (url: string, init: RequestInit) => Promise<Response> | Response,
+): { fetchFn: typeof fetch; calls: FetchCall[] } {
+  const calls: FetchCall[] = [];
+  const fetchFn = function (
+    this: unknown,
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) {
+    if (this !== undefined) {
+      throw new TypeError(
+        "Illegal invocation: function called with incorrect `this` reference.",
+      );
+    }
+    const url = String(input);
+    const initOrEmpty = init ?? {};
+    calls.push({ url, init: initOrEmpty });
+    return Promise.resolve(impl(url, initOrEmpty));
+  } as unknown as typeof fetch;
+  return { fetchFn, calls };
+}
+
 function chatResponse(content: string, status = 200): Response {
   return new Response(
     JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }),
@@ -383,6 +411,25 @@ describe("judgeRelevance", () => {
     await expectLlmError(
       judgeRelevance({ fetchFn }, openAiProvider(), "q", items),
       "llm_bad_response",
+    );
+  });
+
+  it("invokes the injected fetch as a bare function, not a method (workerd Illegal invocation guard)", async () => {
+    const { fetchFn, calls } = thisCheckingFetch(() =>
+      chatResponse("{\"scores\":[3,0]}"),
+    );
+
+    const result = await judgeRelevance(
+      { fetchFn },
+      openAiProvider(),
+      "蓝牙耳机",
+      items,
+    );
+
+    expect(result).toEqual({ scores: [3, 0] });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(
+      "https://llm.example.com/v1/chat/completions",
     );
   });
 

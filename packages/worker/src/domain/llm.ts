@@ -104,10 +104,14 @@ async function callOpenAiCompat(
 
   const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const apiKey = provider.apiKey;
+  // Call through a bare local reference. `deps.fetchFn(...)` would invoke the
+  // global fetch with `this === deps`, and workerd's fetch rejects that with
+  // `Illegal invocation`; connector/rest.ts follows the same convention.
+  const fetchImpl = deps.fetchFn;
 
   let response: Response;
   try {
-    response = await deps.fetchFn(url, {
+    response = await fetchImpl(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",

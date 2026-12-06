@@ -389,7 +389,11 @@ export const testLlmProviderAction = defineAction<
 
     const url = `${row.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     try {
-      const response = await ctx.fetchFn(url, {
+      // Call through a bare local reference. `ctx.fetchFn(...)` would invoke the
+      // global fetch with `this === ctx`, and workerd's fetch rejects that with
+      // `Illegal invocation`; connector/rest.ts follows the same convention.
+      const fetchImpl = ctx.fetchFn;
+      const response = await fetchImpl(url, {
         method: "POST",
         headers: {
           "content-type": "application/json",
