@@ -39,14 +39,15 @@ POST /api/actions/llmProvider.list {}
 → [{"name":"M4 Stub LLM","purpose":"patrol","type":"openai_compat","model":"stub-chat","hasApiKey":true}]
 
 POST /api/actions/llmProvider.test  {"id":"9d1e5c15-…"}
-→ HTTP 502 {"error":"llm_call_failed"}          # 见「发现的问题」
+→ HTTP 502 {"error":"llm_call_failed"}          # 修复前（见「发现的问题」）
+→ 修复后（Task 10）：HTTP 200 {"ok":true}       # 复核证据见 §10
 ```
 
-> Task 10 修复后，同一条 `llmProvider.test` 调用返回 `HTTP 200 {"ok":true}`，stub 也收到了 `/chat/completions`；复核证据见 §10。
+> 上面两行是同一调用的修复前后对比：502 记录 pre-fix 状态与失败模式，Task 10 修复后返回 `HTTP 200 {"ok":true}`，stub 也收到了 `/chat/completions`（§10）。
 
 provider 的 DTO 不返回 apiKey；`hasApiKey` 为 `true`，数据库中的 `api_key` 是 `enc:v1:…` 密文（长度为密文，不是明文）。
 
-**这一项没有按预期成功**：同一个 `baseUrl` 用 `curl POST /v1/chat/completions` 可以直接拿到 200；但 worker 发出的请求没有到达 stub（stub 日志中没有任何 `/chat/completions` 记录）。根因见文末「发现的问题（concern）」。
+修复前这一项没有按预期成功：同一个 `baseUrl` 用 `curl POST /v1/chat/completions` 可以直接拿到 200；但 worker 发出的请求没有到达 stub（stub 日志中没有任何 `/chat/completions` 记录）。根因与修复见文末「发现的问题（concern）」及 §10。
 
 ## 3. 分层 query 池与巡检任务
 

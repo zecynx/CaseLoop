@@ -488,7 +488,7 @@ pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker �
 7. LLM 降级：禁用 provider 或删掉 provider 后运行 `llmJudge = true` 的任务——规则命中与 case 创建照常，run 的 `stats.llmError` 为 `llm_not_configured`；把 provider 指向上游错误地址时同理（`llm_call_failed`），描述回退模板。
 8. 本地验证 dispatcher：把某个任务的 `next_run_at` 置为过去，再调用一次 `*/5 * * * *` 的本地 scheduled 端点（见「巡检引擎」），应产生一条 run；立即再调用一次不应重复派发。
 
-> 本次验收发现 `openai_compat` 的 LLM HTTP 调用在 workerd 下存在 `Illegal invocation`（详见 [M4 走查记录](docs/2026-12-06-m4-walkthrough.md) 的 concern 一节）；在该问题修复前，步骤 3 的「测试」以及依赖 LLM 的评分/描述会返回或记录 `llm_call_failed`，规则与 case 链路不受影响。
+> 本次验收曾发现 `openai_compat` 的 LLM HTTP 调用在 workerd 下触发 `Illegal invocation`（详见 [M4 走查记录](docs/2026-12-06-m4-walkthrough.md) 的 concern 一节）；**该问题已修复**（commit `a068725`，复核证据见同文 §10）。provider 未配置或上游不可达时，步骤 3 的「测试」以及依赖 LLM 的评分/描述仍会返回或记录 `llm_call_failed`，规则与 case 链路不受影响。
 
 ## 已知限制
 
