@@ -23,6 +23,7 @@ export type Permission =
 export interface ActionEnvironment {
   CREDENTIAL_KEY?: string;
   CASE_ENRICH?: Env["CASE_ENRICH"];
+  AI?: Env["AI"];
 }
 
 export interface ActionContext {

@@ -19,6 +19,13 @@ import {
   updateConnectorAction,
 } from "./connector";
 import {
+  createLlmProviderAction,
+  deleteLlmProviderAction,
+  listLlmProvidersAction,
+  testLlmProviderAction,
+  updateLlmProviderAction,
+} from "./llm-provider";
+import {
   disableMemberAction,
   inviteMemberAction,
   listMembersAction,
@@ -56,6 +63,11 @@ registerAction(listConnectorsAction);
 registerAction(updateConnectorAction);
 registerAction(deleteConnectorAction);
 registerAction(testConnectorAction);
+registerAction(createLlmProviderAction);
+registerAction(listLlmProvidersAction);
+registerAction(updateLlmProviderAction);
+registerAction(deleteLlmProviderAction);
+registerAction(testLlmProviderAction);
 registerAction(captureSnapshotAction);
 registerAction(listSnapshotsAction);
 registerAction(getSnapshotAction);

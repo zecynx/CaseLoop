@@ -10,9 +10,10 @@ import {
   type Actor,
 } from "./types";
 
-// `authConfig` holds a raw connector credential (auth_config in the schema),
-// so the whole object is redacted from audit detail.
-const SENSITIVE_KEY = /password|token|secret|auth_?config/i;
+// `authConfig` holds a raw connector credential (auth_config in the schema) and
+// `apiKey` a raw LLM provider credential, so both are redacted from audit
+// detail.
+const SENSITIVE_KEY = /password|token|secret|auth_?config|api_?key/i;
 
 /** Recursively replace credential-looking values with "[redacted]". */
 export function redact(value: unknown): unknown {
