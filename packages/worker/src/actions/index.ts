@@ -44,6 +44,7 @@ import {
   runPatrolTaskAction,
   updatePatrolTaskAction,
 } from "./patrol";
+import { getPlaybookAction, updatePlaybookAction } from "./playbook";
 import {
   captureSnapshotAction,
   getSnapshotAction,
@@ -97,6 +98,8 @@ registerAction(listSnapshotsAction);
 registerAction(getSnapshotAction);
 registerAction(listTrustAction);
 registerAction(setTrustAction);
+registerAction(getPlaybookAction);
+registerAction(updatePlaybookAction);
 
 export * from "./types";
 export * from "./registry";
