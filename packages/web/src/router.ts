@@ -7,6 +7,7 @@ import {
 import AppLayout from "./layouts/AppLayout.vue";
 import AuditPage from "./pages/admin/AuditPage.vue";
 import ConnectorsPage from "./pages/admin/ConnectorsPage.vue";
+import LlmProvidersPage from "./pages/admin/LlmProvidersPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
 import TrustPage from "./pages/admin/TrustPage.vue";
@@ -14,6 +15,7 @@ import CaseDetailPage from "./pages/CaseDetailPage.vue";
 import CasesPage from "./pages/CasesPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
+import PatrolPage from "./pages/PatrolPage.vue";
 import ReportPage from "./pages/ReportPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
@@ -41,9 +43,19 @@ export const routes = [
         component: ReportPage,
       },
       {
+        path: "patrol",
+        name: "patrol",
+        component: PatrolPage,
+      },
+      {
         path: "admin/connectors",
         name: "admin-connectors",
         component: ConnectorsPage,
+      },
+      {
+        path: "admin/llm-providers",
+        name: "admin-llm-providers",
+        component: LlmProvidersPage,
       },
       {
         path: "admin/members",

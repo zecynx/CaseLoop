@@ -19,11 +19,31 @@ import {
   updateConnectorAction,
 } from "./connector";
 import {
+  createLlmProviderAction,
+  deleteLlmProviderAction,
+  listLlmProvidersAction,
+  testLlmProviderAction,
+  updateLlmProviderAction,
+} from "./llm-provider";
+import {
   disableMemberAction,
   inviteMemberAction,
   listMembersAction,
   resetMemberPasswordAction,
 } from "./member";
+import {
+  createPatrolQueryAction,
+  createPatrolTaskAction,
+  deletePatrolQueryAction,
+  deletePatrolTaskAction,
+  getPatrolTaskAction,
+  listPatrolHitsAction,
+  listPatrolQueriesAction,
+  listPatrolTasksAction,
+  openPatrolCaseAction,
+  runPatrolTaskAction,
+  updatePatrolTaskAction,
+} from "./patrol";
 import {
   captureSnapshotAction,
   getSnapshotAction,
@@ -48,6 +68,17 @@ registerAction(createCaseAction);
 registerAction(listCasesAction);
 registerAction(getCaseAction);
 registerAction(transitionCaseAction);
+registerAction(openPatrolCaseAction);
+registerAction(createPatrolQueryAction);
+registerAction(listPatrolQueriesAction);
+registerAction(deletePatrolQueryAction);
+registerAction(createPatrolTaskAction);
+registerAction(listPatrolTasksAction);
+registerAction(getPatrolTaskAction);
+registerAction(updatePatrolTaskAction);
+registerAction(deletePatrolTaskAction);
+registerAction(runPatrolTaskAction);
+registerAction(listPatrolHitsAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
@@ -56,6 +87,11 @@ registerAction(listConnectorsAction);
 registerAction(updateConnectorAction);
 registerAction(deleteConnectorAction);
 registerAction(testConnectorAction);
+registerAction(createLlmProviderAction);
+registerAction(listLlmProvidersAction);
+registerAction(updateLlmProviderAction);
+registerAction(deleteLlmProviderAction);
+registerAction(testLlmProviderAction);
 registerAction(captureSnapshotAction);
 registerAction(listSnapshotsAction);
 registerAction(getSnapshotAction);

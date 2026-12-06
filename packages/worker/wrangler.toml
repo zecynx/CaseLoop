@@ -29,6 +29,21 @@ queue = "case-enrich"
 max_batch_size = 10
 max_retries = 3
 
+# Patrol agent: the */5 dispatcher produces, the default export consumes.
+[[queues.producers]]
+binding = "CASE_PATROL"
+queue = "case-patrol"
+
+[[queues.consumers]]
+queue = "case-patrol"
+max_batch_size = 10
+max_retries = 3
+
+# Workers AI binding for patrol relevance judging.
+[ai]
+binding = "AI"
+
 # Hourly snapshot retention (keep the latest SNAPSHOT_KEEP per group).
+# Every 5 minutes: dispatch due patrol tasks to CASE_PATROL.
 [triggers]
-crons = ["23 * * * *"]
+crons = ["23 * * * *", "*/5 * * * *"]
