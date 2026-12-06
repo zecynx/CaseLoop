@@ -150,6 +150,23 @@ async function callOpenAiCompat(
   return content;
 }
 
+/**
+ * Workers AI has two response shapes in use: text-generation models return
+ * `{response: string}` (or a bare string on very old bindings), while
+ * OpenAI-shape chat models (`@cf/openai/gpt-oss-*`, `@cf/google/gemma-4-*`,
+ * `ChatCompletionsOutput`) return `{choices:[{message:{content: string}}]}`.
+ * Return the first candidate with non-empty text; otherwise return the first
+ * string present so the caller still reports llm_call_failed for empty output.
+ */
+function firstWorkersAiText(...candidates: unknown[]): unknown {
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      return candidate;
+    }
+  }
+  return candidates.find((candidate) => typeof candidate === "string");
+}
+
 async function callWorkersAi(
   deps: LlmDeps,
   provider: LlmProviderConfig,
@@ -170,12 +187,23 @@ async function callWorkersAi(
     fail("workers_ai call failed");
   }
 
+  const record =
+    result !== null && typeof result === "object"
+      ? (result as {
+          response?: unknown;
+          choices?: { message?: { content?: unknown } }[];
+        })
+      : undefined;
+
   const content =
     typeof result === "string"
       ? result
-      : result !== null && typeof result === "object"
-        ? (result as { response?: unknown }).response
-        : undefined;
+      : record === undefined
+        ? undefined
+        : firstWorkersAiText(
+            record.response,
+            record.choices?.[0]?.message?.content,
+          );
 
   if (typeof content !== "string" || content.trim() === "") {
     fail("workers_ai response has no content");

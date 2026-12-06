@@ -218,6 +218,35 @@ describe("callChatCompletion workers_ai", () => {
     expect(runs[0].inputs.max_tokens).toBe(12);
   });
 
+  it("returns the assistant text from an OpenAI-shaped chat response", async () => {
+    const ai = {
+      async run(model: string) {
+        expect(model).toBe("@cf/openai/gpt-oss-120b");
+        return {
+          id: "chatcmpl-1",
+          object: "chat.completion",
+          created: 0,
+          model: "@cf/openai/gpt-oss-120b",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "{\"scores\":[2]}" },
+              finish_reason: "stop",
+            },
+          ],
+        };
+      },
+    };
+
+    const content = await callChatCompletion(
+      { fetchFn: stubFetch(() => chatResponse("{}")).fetchFn, ai },
+      { type: "workers_ai", model: "@cf/openai/gpt-oss-120b" },
+      [{ role: "user", content: "ping" }],
+    );
+
+    expect(content).toBe("{\"scores\":[2]}");
+  });
+
   it("is llm_not_configured when the AI binding is missing", async () => {
     await expectLlmError(
       callChatCompletion(
