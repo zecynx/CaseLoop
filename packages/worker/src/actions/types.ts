@@ -24,6 +24,7 @@ export interface ActionEnvironment {
   CREDENTIAL_KEY?: string;
   CASE_ENRICH?: Env["CASE_ENRICH"];
   CASE_PATROL?: Env["CASE_PATROL"];
+  CASE_ATTRIBUTION?: Env["CASE_ATTRIBUTION"];
   AI?: Env["AI"];
 }
 

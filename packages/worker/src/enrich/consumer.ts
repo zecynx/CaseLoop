@@ -6,10 +6,16 @@ import {
 } from "../actions/snapshot";
 import { ActionError, type Actor } from "../actions/types";
 import { writeAuditLog } from "../audit/log";
+import { processAttributionMessage } from "../attribution/consumer";
 import { ConnectorError, sanitizeErrorMessage } from "../connector/rest";
 import { createDb, type DrizzleDb } from "../db/client";
 import { caseEvents, searchConnectors } from "../db/schema";
-import type { Env, EnrichQueueMessage, PatrolQueueMessage } from "../env";
+import type {
+  AttributionQueueMessage,
+  Env,
+  EnrichQueueMessage,
+  PatrolQueueMessage,
+} from "../env";
 import { processPatrolMessage } from "../patrol/consumer";
 
 export interface EnrichMessageBody extends EnrichQueueMessage {}
@@ -213,6 +219,23 @@ export async function handleQueue(
         message.ack();
       } catch (error) {
         console.error("patrol: message processing failed", error);
+        message.retry();
+      }
+    }
+    return;
+  }
+
+  if (batch.queue === "case-attribution") {
+    const db = createDb(env);
+    for (const message of batch.messages) {
+      try {
+        await processAttributionMessage(
+          { db, env, fetchFn: fetch, ai: env.AI },
+          message.body as AttributionQueueMessage,
+        );
+        message.ack();
+      } catch (error) {
+        console.error("attribution: message processing failed", error);
         message.retry();
       }
     }

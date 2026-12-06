@@ -150,6 +150,12 @@ function resetFilters() {
   applyFilters();
 }
 
+/** Awaiting attribution is exactly status=triaged: triaged ⟺ no confirmed attribution. */
+function filterAwaitingAttribution() {
+  statusFilter.value = "triaged";
+  applyFilters();
+}
+
 function loadMore() {
   if (nextCursor.value !== null) {
     void load(false);
@@ -295,6 +301,18 @@ onMounted(() => {
               {{ t(`case.severity.${severity}`) }}
             </option>
           </select>
+        </div>
+        <div class="filters__preset">
+          <button
+            type="button"
+            class="preset-chip"
+            :class="{ 'preset-chip--active': statusFilter === 'triaged' }"
+            :aria-pressed="statusFilter === 'triaged'"
+            :disabled="loading"
+            @click="filterAwaitingAttribution"
+          >
+            {{ t("page.cases.filters.awaitingAttribution") }}
+          </button>
         </div>
         <div class="filters__actions">
           <UiButton
@@ -578,6 +596,43 @@ onMounted(() => {
 .filters__actions {
   display: flex;
   gap: 0.5rem;
+}
+
+.filters__preset {
+  display: flex;
+  align-items: flex-end;
+}
+
+.preset-chip {
+  min-height: 2.25rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-hover);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.preset-chip:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+.preset-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.preset-chip--active {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.preset-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .cases-table :deep(.ui-table tbody tr) {

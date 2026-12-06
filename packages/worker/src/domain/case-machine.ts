@@ -4,7 +4,12 @@ import type {
   CaseSource,
   CaseStatus,
 } from "../db/schema";
-import type { attributions, caseEvents, cases } from "../db/schema";
+import type {
+  attributions,
+  attributionRuns,
+  caseEvents,
+  cases,
+} from "../db/schema";
 
 /**
  * The spec's case lifecycle. `submitAttribution` never changes the case status;
@@ -64,6 +69,14 @@ export interface AttributionDto {
   createdAt: Date;
 }
 
+/** Detail read model for the newest attribution playbook run. */
+export interface AttributionRunSummary {
+  id: string;
+  status: "running" | "completed" | "failed";
+  llmError: string | null;
+  createdAt: Date;
+}
+
 export interface CaseDto {
   id: string;
   query: string;
@@ -79,6 +92,10 @@ export interface CaseDto {
   updatedAt: Date;
   events?: CaseEventDto[];
   currentAttribution?: AttributionDto;
+  /** Latest proposed attribution, waiting for a human decision. */
+  pendingAttribution?: AttributionDto;
+  /** Most recent attribution-run summary, for the "last failure" hint. */
+  latestAttributionRun?: AttributionRunSummary;
   deduped?: boolean;
 }
 
@@ -130,6 +147,8 @@ export function serializeCase(
   row: typeof cases.$inferSelect,
   events?: (typeof caseEvents.$inferSelect)[],
   attribution?: typeof attributions.$inferSelect,
+  pendingAttribution?: typeof attributions.$inferSelect,
+  latestAttributionRun?: typeof attributionRuns.$inferSelect,
 ): CaseDto {
   const dto: CaseDto = {
     id: row.id,
@@ -150,6 +169,17 @@ export function serializeCase(
   }
   if (attribution !== undefined) {
     dto.currentAttribution = serializeAttribution(attribution);
+  }
+  if (pendingAttribution !== undefined) {
+    dto.pendingAttribution = serializeAttribution(pendingAttribution);
+  }
+  if (latestAttributionRun !== undefined) {
+    dto.latestAttributionRun = {
+      id: latestAttributionRun.id,
+      status: latestAttributionRun.status,
+      llmError: latestAttributionRun.llmError,
+      createdAt: latestAttributionRun.createdAt,
+    };
   }
   return dto;
 }

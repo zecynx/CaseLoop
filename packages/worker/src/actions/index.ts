@@ -2,7 +2,9 @@
 // member.* in Task 8). The command layer itself stays domain-agnostic.
 import {
   confirmAttributionAction,
+  listAttributionsAction,
   rejectAttributionAction,
+  runAttributionAction,
   submitAttributionAction,
 } from "./attribution";
 import {
@@ -44,6 +46,7 @@ import {
   runPatrolTaskAction,
   updatePatrolTaskAction,
 } from "./patrol";
+import { getPlaybookAction, updatePlaybookAction } from "./playbook";
 import {
   captureSnapshotAction,
   getSnapshotAction,
@@ -82,6 +85,8 @@ registerAction(listPatrolHitsAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
+registerAction(runAttributionAction);
+registerAction(listAttributionsAction);
 registerAction(createConnectorAction);
 registerAction(listConnectorsAction);
 registerAction(updateConnectorAction);
@@ -97,6 +102,8 @@ registerAction(listSnapshotsAction);
 registerAction(getSnapshotAction);
 registerAction(listTrustAction);
 registerAction(setTrustAction);
+registerAction(getPlaybookAction);
+registerAction(updatePlaybookAction);
 
 export * from "./types";
 export * from "./registry";

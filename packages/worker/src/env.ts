@@ -10,6 +10,12 @@ export interface PatrolQueueMessage {
   tenantId: string;
 }
 
+/** Body of the CASE_ATTRIBUTION queue message produced by case.transition. */
+export interface AttributionQueueMessage {
+  caseId: string;
+  tenantId: string;
+}
+
 export interface Env {
   DB: D1Database;
   SESSIONS: KVNamespace;
@@ -20,6 +26,8 @@ export interface Env {
   CASE_ENRICH?: Queue<EnrichQueueMessage>;
   /** Queue produced by the patrol dispatcher and consumed by the patrol agent. */
   CASE_PATROL?: Queue<PatrolQueueMessage>;
+  /** Queue produced on triage and consumed by the attribution agent. */
+  CASE_ATTRIBUTION?: Queue<AttributionQueueMessage>;
   /** Workers AI binding for LLM judging; rules run without it. */
   AI?: Ai;
   /**

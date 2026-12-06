@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { DrizzleDb } from "../db/client";
 import {
@@ -6,7 +6,6 @@ import {
   caseEvents,
   cases,
   type AttributionCategory,
-  type CaseStatus,
 } from "../db/schema";
 import {
   assertTransition,
@@ -16,7 +15,7 @@ import {
   type AttributionDto,
   type CaseDto,
 } from "../domain/case-machine";
-import { eventActor, findCase } from "./case";
+import { enqueueAttribution, eventActor, findCase } from "./case";
 import { ActionError, defineAction, type Permission } from "./types";
 
 const ATTRIBUTION_CATEGORIES = [
@@ -29,47 +28,51 @@ const ATTRIBUTION_CATEGORIES = [
   "其他",
 ] as const satisfies readonly AttributionCategory[];
 
-// Submit only makes sense before the case has moved into fixing.
-const SUBMITTABLE_STATUSES: readonly CaseStatus[] = [
-  "new",
-  "triaged",
-  "reopened",
-];
-
 const attributionWritePermission: Permission = {
   kind: "role",
   roles: ["tenant_admin", "member"],
 };
 
-const submitInput = z.object({
+const attributionReadPermission: Permission = {
+  kind: "role",
+  roles: ["tenant_admin", "member", "viewer"],
+};
+
+const caseIdInput = z.object({
   caseId: z.string().min(1),
+});
+
+const submitInput = caseIdInput.extend({
   category: z.enum(ATTRIBUTION_CATEGORIES),
   hypothesis: z.string().trim().min(1).max(2000),
   confidence: z.number().int().min(0).max(100).optional(),
-  evidence: z.array(z.unknown()).optional(),
+  // Arbitrary, self-contained evidence (parsed JSON) — stored as JSON text.
+  evidence: z.unknown().optional(),
 });
 
-const confirmInput = z.object({
-  caseId: z.string().min(1),
-  attributionId: z.string().min(1),
-});
-
-const rejectInput = z.object({
-  caseId: z.string().min(1),
-  attributionId: z.string().min(1),
-  reason: z.string().max(2000).optional(),
+const rejectInput = caseIdInput.extend({
+  reason: z.string().trim().min(1).max(2000),
 });
 
 /** Attribution lookups are always scoped through the owning case. */
-async function findAttribution(
-  db: DrizzleDb,
-  caseId: string,
-  id: string,
-) {
+async function findAttribution(db: DrizzleDb, caseId: string, id: string) {
   const [row] = await db
     .select()
     .from(attributions)
     .where(and(eq(attributions.id, id), eq(attributions.caseId, caseId)))
+    .limit(1);
+  return row;
+}
+
+/** Latest proposal awaiting a human decision. */
+async function findLatestProposed(db: DrizzleDb, caseId: string) {
+  const [row] = await db
+    .select()
+    .from(attributions)
+    .where(
+      and(eq(attributions.caseId, caseId), eq(attributions.status, "proposed")),
+    )
+    .orderBy(desc(attributions.createdAt), desc(attributions.id))
     .limit(1);
   return row;
 }
@@ -81,6 +84,10 @@ function invalidTransition(error: unknown): never {
   throw error;
 }
 
+/**
+ * Propose an attribution. Status never changes here: a proposal on any state
+ * (including closed) is harmless history. Confirm is the only path that pins.
+ */
 export const submitAttributionAction = defineAction<
   z.infer<typeof submitInput>,
   AttributionDto
@@ -91,16 +98,13 @@ export const submitAttributionAction = defineAction<
   permission: attributionWritePermission,
   trustDefault: "auto",
   audit: {
-    entity: "attribution",
-    entityId: (out) => out.id,
+    entity: "case",
+    entityId: (out) => out.caseId,
   },
   handler: async (ctx, input) => {
     const row = await findCase(ctx.db, ctx.actor.tenantId, input.caseId);
     if (row === undefined) {
       throw new ActionError(404, "not_found");
-    }
-    if (!SUBMITTABLE_STATUSES.includes(row.status)) {
-      throw new ActionError(409, "invalid_state");
     }
 
     const now = new Date();
@@ -114,7 +118,7 @@ export const submitAttributionAction = defineAction<
       evidence:
         input.evidence === undefined ? null : JSON.stringify(input.evidence),
       status: "proposed" as const,
-      // M2 all actors are human; agent-proposed attributions arrive in M5.
+      // Human proposal path; the attribution agent writes proposedBy "agent".
       proposedBy: "human" as const,
       createdAt: now,
     };
@@ -133,7 +137,7 @@ export const submitAttributionAction = defineAction<
         payload: JSON.stringify({
           attributionId: id,
           category: attribution.category,
-          hypothesis: attribution.hypothesis,
+          proposedBy: attribution.proposedBy,
         }),
         createdAt: now,
       }),
@@ -144,12 +148,12 @@ export const submitAttributionAction = defineAction<
 });
 
 export const confirmAttributionAction = defineAction<
-  z.infer<typeof confirmInput>,
+  z.infer<typeof caseIdInput>,
   CaseDto
 >({
   name: "case.confirmAttribution",
-  description: "Confirm a proposed attribution and move the case to attributed.",
-  input: confirmInput,
+  description: "Confirm the latest proposed attribution and move to attributed.",
+  input: caseIdInput,
   permission: attributionWritePermission,
   trustDefault: "confirm",
   audit: { entity: "case", entityId: (out) => out.id },
@@ -159,32 +163,19 @@ export const confirmAttributionAction = defineAction<
       throw new ActionError(404, "not_found");
     }
 
-    const attribution = await findAttribution(
-      ctx.db,
-      row.id,
-      input.attributionId,
-    );
-    if (attribution === undefined) {
-      throw new ActionError(404, "not_found");
-    }
-    if (attribution.status !== "proposed") {
-      throw new ActionError(409, "invalid_state");
-    }
-
     try {
       assertTransition(row.status, "attributed");
     } catch (error) {
       invalidTransition(error);
     }
 
+    const attribution = await findLatestProposed(ctx.db, row.id);
+    if (attribution === undefined) {
+      throw new ActionError(409, "no_pending_attribution");
+    }
+
     const now = new Date();
     const confirmed = { ...attribution, status: "confirmed" as const };
-    const updatedCase = {
-      ...row,
-      status: "attributed" as const,
-      currentAttributionId: attribution.id,
-      updatedAt: now,
-    };
 
     await ctx.db.batch([
       ctx.db
@@ -203,28 +194,49 @@ export const confirmAttributionAction = defineAction<
         id: crypto.randomUUID(),
         caseId: row.id,
         ...eventActor(ctx.actor),
-        kind: "attribution",
+        kind: "transition",
         fromStatus: row.status,
         toStatus: "attributed",
+        createdAt: now,
+      }),
+      ctx.db.insert(caseEvents).values({
+        id: crypto.randomUUID(),
+        caseId: row.id,
+        ...eventActor(ctx.actor),
+        kind: "attribution",
         payload: JSON.stringify({
           attributionId: attribution.id,
-          action: "confirmed",
           category: attribution.category,
+          confirmedBy: ctx.actor.userId ?? ctx.actor.type,
         }),
         createdAt: now,
       }),
     ]);
 
-    return serializeCase(updatedCase, undefined, confirmed);
+    return serializeCase(
+      {
+        ...row,
+        status: "attributed",
+        currentAttributionId: attribution.id,
+        updatedAt: now,
+      },
+      undefined,
+      confirmed,
+    );
   },
 });
 
+/**
+ * Reject a proposal. On triaged, reject the latest pending proposal and keep
+ * the status; on attributed, reject the pinned attribution and return to
+ * triaged. Rejection never enqueues: a rerun is an explicit human choice.
+ */
 export const rejectAttributionAction = defineAction<
   z.infer<typeof rejectInput>,
   CaseDto
 >({
   name: "case.rejectAttribution",
-  description: "Reject an attribution and return the case to triaged.",
+  description: "Reject a proposed attribution, returning attributed to triaged.",
   input: rejectInput,
   permission: attributionWritePermission,
   trustDefault: "confirm",
@@ -235,67 +247,144 @@ export const rejectAttributionAction = defineAction<
       throw new ActionError(404, "not_found");
     }
 
-    const attribution = await findAttribution(
-      ctx.db,
-      row.id,
-      input.attributionId,
-    );
-    if (attribution === undefined) {
-      throw new ActionError(404, "not_found");
-    }
-    if (attribution.status === "rejected") {
-      throw new ActionError(409, "invalid_state");
+    let attribution: typeof attributions.$inferSelect | undefined;
+    let status = row.status;
+    let currentAttributionId = row.currentAttributionId;
+
+    if (row.status === "triaged") {
+      attribution = await findLatestProposed(ctx.db, row.id);
+    } else if (row.status === "attributed") {
+      if (row.currentAttributionId !== null) {
+        attribution = await findAttribution(
+          ctx.db,
+          row.id,
+          row.currentAttributionId,
+        );
+      }
+      status = "triaged";
+      currentAttributionId = null;
+    } else {
+      throw new ActionError(409, "invalid_transition");
     }
 
-    // Only the pinned (confirmed) attribution drives the case back to triaged.
-    // Rejecting a competing proposal leaves the case status untouched, and an
-    // already-triaged case is a valid no-op transition.
-    const isPinned = row.currentAttributionId === attribution.id;
-    if (isPinned && row.status !== "triaged") {
-      try {
-        assertTransition(row.status, "triaged");
-      } catch (error) {
-        invalidTransition(error);
-      }
+    if (attribution === undefined) {
+      throw new ActionError(
+        409,
+        row.status === "triaged"
+          ? "no_pending_attribution"
+          : "invalid_transition",
+      );
     }
 
     const now = new Date();
-    // A rejected attribution is no longer the case's current answer.
-    const currentAttributionId = isPinned ? null : row.currentAttributionId;
-    const status: CaseStatus = isPinned ? "triaged" : row.status;
-    const updatedCase = {
+    const attributionEvent = ctx.db.insert(caseEvents).values({
+      id: crypto.randomUUID(),
+      caseId: row.id,
+      ...eventActor(ctx.actor),
+      kind: "attribution" as const,
+      payload: JSON.stringify({
+        attributionId: attribution.id,
+        reason: input.reason,
+      }),
+      createdAt: now,
+    });
+
+    if (row.status === "attributed") {
+      // A status move gets its own transition event alongside the rejection.
+      await ctx.db.batch([
+        ctx.db
+          .update(attributions)
+          .set({ status: "rejected" })
+          .where(eq(attributions.id, attribution.id)),
+        ctx.db
+          .update(cases)
+          .set({ status, currentAttributionId, updatedAt: now })
+          .where(eq(cases.id, row.id)),
+        ctx.db.insert(caseEvents).values({
+          id: crypto.randomUUID(),
+          caseId: row.id,
+          ...eventActor(ctx.actor),
+          kind: "transition",
+          fromStatus: row.status,
+          toStatus: status,
+          createdAt: now,
+        }),
+        attributionEvent,
+      ]);
+    } else {
+      await ctx.db.batch([
+        ctx.db
+          .update(attributions)
+          .set({ status: "rejected" })
+          .where(eq(attributions.id, attribution.id)),
+        ctx.db
+          .update(cases)
+          .set({ status, currentAttributionId, updatedAt: now })
+          .where(eq(cases.id, row.id)),
+        attributionEvent,
+      ]);
+    }
+
+    return serializeCase({
       ...row,
       status,
       currentAttributionId,
       updatedAt: now,
-    };
+    });
+  },
+});
 
-    await ctx.db.batch([
-      ctx.db
-        .update(attributions)
-        .set({ status: "rejected" })
-        .where(eq(attributions.id, attribution.id)),
-      ctx.db
-        .update(cases)
-        .set({ status, currentAttributionId, updatedAt: now })
-        .where(eq(cases.id, row.id)),
-      ctx.db.insert(caseEvents).values({
-        id: crypto.randomUUID(),
-        caseId: row.id,
-        ...eventActor(ctx.actor),
-        kind: "attribution",
-        fromStatus: row.status,
-        toStatus: status,
-        payload: JSON.stringify({
-          attributionId: attribution.id,
-          action: "rejected",
-          category: attribution.category,
-          reason: input.reason ?? null,
-        }),
-        createdAt: now,
-      }),
-    ]);
+export const runAttributionAction = defineAction<
+  z.infer<typeof caseIdInput>,
+  { enqueued: boolean }
+>({
+  name: "attribution.run",
+  description: "Run the attribution playbook now for a triaged case.",
+  input: caseIdInput,
+  permission: attributionWritePermission,
+  trustDefault: "auto",
+  audit: { entity: "case", entityId: (_out, input) => input.caseId },
+  handler: async (ctx, input) => {
+    const row = await findCase(ctx.db, ctx.actor.tenantId, input.caseId);
+    if (row === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+    // A proposal is only actionable from triaged; running elsewhere is waste.
+    if (row.status !== "triaged") {
+      throw new ActionError(400, "invalid_params");
+    }
 
-    return serializeCase(updatedCase);
+    const enqueued = await enqueueAttribution(
+      ctx.env,
+      row.id,
+      ctx.actor.tenantId,
+    );
+    return { enqueued };
+  },
+});
+
+export const listAttributionsAction = defineAction<
+  z.infer<typeof caseIdInput>,
+  AttributionDto[]
+>({
+  name: "attribution.list",
+  description: "List a case's attribution history, newest first.",
+  input: caseIdInput,
+  permission: attributionReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "case", entityId: (_out, input) => input.caseId },
+  handler: async (ctx, input) => {
+    const row = await findCase(ctx.db, ctx.actor.tenantId, input.caseId);
+    if (row === undefined) {
+      throw new ActionError(404, "not_found");
+    }
+
+    const rows = await ctx.db
+      .select()
+      .from(attributions)
+      .where(eq(attributions.caseId, row.id))
+      .orderBy(desc(attributions.createdAt), desc(attributions.id));
+
+    return rows.map(serializeAttribution);
   },
 });
