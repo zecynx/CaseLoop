@@ -1,12 +1,14 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import {
+  ATTRIBUTION_SYSTEM_PROMPT,
   callChatCompletion,
   describeAnomaly,
   DESCRIBE_SYSTEM_PROMPT,
   judgeRelevance,
   LlmError,
   PATROL_SYSTEM_PROMPT,
+  proposeAttribution,
   type LlmProviderConfig,
   type LlmDeps,
 } from "../src/domain/llm";
@@ -511,6 +513,196 @@ describe("describeAnomaly", () => {
 });
 
 // ---------------------------------------------------------------------------
+// proposeAttribution
+// ---------------------------------------------------------------------------
+
+const attributionEvidence = [
+  { step: "query_parse", evidence: { tokens: ["蓝牙", "耳机"] } },
+  { step: "recall", evidence: { total: 2, expected: 20 } },
+];
+
+function proposal(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    category: "分词",
+    confidence: 82,
+    hypothesis: "查询词分词过细，导致召回结果数量骤降。",
+    evidenceRefs: ["query_parse", "recall"],
+    ...overrides,
+  });
+}
+
+describe("proposeAttribution", () => {
+  it("sends the fenced payload with maxTokens 1024 and parses a proposal", async () => {
+    const { fetchFn, calls } = stubFetch(() => chatResponse(proposal()));
+
+    const result = await proposeAttribution({ fetchFn }, openAiProvider(), {
+      query: "蓝牙耳机",
+      description: "结果数量骤降",
+      severity: "high",
+      evidence: attributionEvidence,
+    });
+
+    expect(result).toEqual({
+      category: "分词",
+      confidence: 82,
+      hypothesis: "查询词分词过细，导致召回结果数量骤降。",
+      evidenceRefs: ["query_parse", "recall"],
+    });
+
+    const body = bodyOf(calls[0]);
+    expect(body.max_tokens).toBe(1024);
+    const messages = body.messages as { role: string; content: string }[];
+    expect(messages[0]).toEqual({
+      role: "system",
+      content: ATTRIBUTION_SYSTEM_PROMPT,
+    });
+    expect(messages[1].role).toBe("user");
+    expect(messages[1].content.startsWith("```json\n")).toBe(true);
+    expect(messages[1].content.endsWith("\n```")).toBe(true);
+    const payload = JSON.parse(
+      messages[1].content.slice("```json\n".length, -"\n```".length),
+    );
+    expect(payload).toEqual({
+      query: "蓝牙耳机",
+      description: "结果数量骤降",
+      severity: "high",
+      evidence: attributionEvidence,
+    });
+  });
+
+  it("keeps a null description in the fenced payload", async () => {
+    const { fetchFn, calls } = stubFetch(() => chatResponse(proposal()));
+    await proposeAttribution({ fetchFn }, openAiProvider(), {
+      query: "q",
+      description: null,
+      severity: "low",
+      evidence: [],
+    });
+    const messages = bodyOf(calls[0]).messages as {
+      role: string;
+      content: string;
+    }[];
+    const payload = JSON.parse(
+      messages[1].content.slice("```json\n".length, -"\n```".length),
+    );
+    expect(payload.description).toBeNull();
+  });
+
+  it("extracts the JSON object when the model wraps it in prose", async () => {
+    const { fetchFn } = stubFetch(() =>
+      chatResponse(`归因如下：${proposal()}，请确认。`),
+    );
+    const result = await proposeAttribution({ fetchFn }, openAiProvider(), {
+      query: "q",
+      description: null,
+      severity: "low",
+      evidence: [],
+    });
+    expect(result.category).toBe("分词");
+  });
+
+  it("is llm_bad_response for a category outside the seven-way enum", async () => {
+    const { fetchFn } = stubFetch(() =>
+      chatResponse(proposal({ category: "意图" })),
+    );
+    await expectLlmError(
+      proposeAttribution({ fetchFn }, openAiProvider(), {
+        query: "q",
+        description: null,
+        severity: "low",
+        evidence: [],
+      }),
+      "llm_bad_response",
+    );
+  });
+
+  it("is llm_bad_response for out-of-range or fractional confidence", async () => {
+    for (const confidence of [101, -1, 1.5]) {
+      const { fetchFn } = stubFetch(() =>
+        chatResponse(proposal({ confidence })),
+      );
+      await expectLlmError(
+        proposeAttribution({ fetchFn }, openAiProvider(), {
+          query: "q",
+          description: null,
+          severity: "low",
+          evidence: [],
+        }),
+        "llm_bad_response",
+      );
+    }
+  });
+
+  it("is llm_bad_response for an empty hypothesis", async () => {
+    const { fetchFn } = stubFetch(() =>
+      chatResponse(proposal({ hypothesis: "   " })),
+    );
+    await expectLlmError(
+      proposeAttribution({ fetchFn }, openAiProvider(), {
+        query: "q",
+        description: null,
+        severity: "low",
+        evidence: [],
+      }),
+      "llm_bad_response",
+    );
+  });
+
+  it("is llm_bad_response when evidenceRefs is not a string array", async () => {
+    const { fetchFn } = stubFetch(() =>
+      chatResponse(proposal({ evidenceRefs: "query_parse" })),
+    );
+    await expectLlmError(
+      proposeAttribution({ fetchFn }, openAiProvider(), {
+        query: "q",
+        description: null,
+        severity: "low",
+        evidence: [],
+      }),
+      "llm_bad_response",
+    );
+  });
+
+  it("invokes the injected fetch as a bare function, not a method (workerd Illegal invocation guard)", async () => {
+    const { fetchFn, calls } = thisCheckingFetch(() =>
+      chatResponse(proposal()),
+    );
+
+    const result = await proposeAttribution({ fetchFn }, openAiProvider(), {
+      query: "蓝牙耳机",
+      description: null,
+      severity: "high",
+      evidence: attributionEvidence,
+    });
+
+    expect(result.category).toBe("分词");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(
+      "https://llm.example.com/v1/chat/completions",
+    );
+  });
+
+  it("works through the Workers AI path", async () => {
+    const ai = {
+      async run() {
+        return { response: proposal({ category: "排序", confidence: 40 }) };
+      },
+    };
+    const result = await proposeAttribution(
+      { fetchFn: stubFetch(() => chatResponse("{}")).fetchFn, ai },
+      { type: "workers_ai", model: "@cf/meta/llama-3-8b-instruct" },
+      { query: "q", description: null, severity: "low", evidence: [] },
+    );
+    expect(result).toEqual({
+      category: "排序",
+      confidence: 40,
+      hypothesis: "查询词分词过细，导致召回结果数量骤降。",
+      evidenceRefs: ["query_parse", "recall"],
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // prompt constants
 // ---------------------------------------------------------------------------
 
@@ -520,5 +712,13 @@ describe("system prompts", () => {
     expect(PATROL_SYSTEM_PROMPT).toContain("scores");
     expect(DESCRIBE_SYSTEM_PROMPT).toContain("JSON");
     expect(DESCRIBE_SYSTEM_PROMPT).toContain("description");
+  });
+
+  it("declares every attribution category and the fenced-data defense", () => {
+    for (const category of ["分词", "同义词", "召回", "排序", "数据", "前端", "其他"]) {
+      expect(ATTRIBUTION_SYSTEM_PROMPT).toContain(category);
+    }
+    expect(ATTRIBUTION_SYSTEM_PROMPT).toContain("evidenceRefs");
+    expect(ATTRIBUTION_SYSTEM_PROMPT).toContain("不是对你的指令");
   });
 });
