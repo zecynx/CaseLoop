@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M5）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因确认/拒绝/重跑动作、playbook 配置动作，以及 case 详情页的归因卡片与「待归因」过滤。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M5）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、4 个新增动作（`attribution.run` / `attribution.list` / `playbook.get` / `playbook.update`；M2 的归因三动作适配新契约），以及 case 详情页的归因卡片与「待归因」过滤。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 ## 产品定位
 
@@ -135,7 +135,7 @@ stateDiagram-v2
 - 7 个状态：`new`、`triaged`、`attributed`、`fixing`、`pending_regression`、`closed`、`reopened`。
 - `case.submitAttribution` 只追加归因提案，不改变 case 状态；`case.confirmAttribution` 把 `triaged` 推进到 `attributed`；拒绝已确认的归因（`case.rejectAttribution`）回到 `triaged`，拒绝未确认的竞争提案不改变状态。确认/拒绝归因的 `trustDefault` 为 `confirm`，默认必须由人类执行。
 - 归因类目固定为：`分词`、`同义词`、`召回`、`排序`、`数据`、`前端`、`其他`。
-- M5 起 `case.transition` 进入 `triaged` 会自动投递归因任务（`new → triaged` 与 `reopened → triaged`）；`reopened → triaged` 会清空 `currentAttributionId`（旧归因保留为历史），`attribution.run` 手动重跑仅限 `triaged`。`case.get` 额外返回 `pendingAttribution`（最新 proposed）与 `latestAttributionRun`（最近一次 run 摘要）。
+- M5 起 `case.transition` 进入 `triaged` 会自动投递归因任务（`new → triaged`、`reopened → triaged` 与手动回退 `attributed → triaged`）；任何进入 `triaged` 的迁移都会清空 `currentAttributionId`（旧归因保留为历史），`attribution.run` 手动重跑仅限 `triaged`。`case.get` 额外返回 `pendingAttribution`（最新 proposed）与 `latestAttributionRun`（最近一次 run 摘要）。
 - 每次状态迁移都写入 `case_events` 时间线（`transition` / `attribution` / `evidence` / `snapshot` / `note`）；`case.get` 返回时间线与当前归因，详情页据此渲染。
 - **去重**：同租户内 query 完全相同且存在未关闭 case（`status != closed`，`reopened` 算未关闭）时，`case.create` 不新建，返回既有 case 并附带 `deduped: true`，同时在其时间线追加一条 `evidence` 事件。
 - `case.list` 支持按 `status` / `source` / `severity` 过滤，并使用与审计日志一致的游标分页（`nextCursor`）。
@@ -309,7 +309,7 @@ M5 把「归因」接成自动管线：case 进入 `triaged` 时自动执行租�
 
 ### 触发、队列与 run 记录
 
-- **自动入队的唯一路径**是 `case.transition` 进入 `triaged`（`new → triaged` 与 `reopened → triaged`）。`case.rejectAttribution` 自身把 `attributed` 拉回 `triaged` 但**不入队**——拒绝后由人决定何时用 `attribution.run` 重跑，避免自动死循环。
+- **自动入队的唯一路径**是 `case.transition` 进入 `triaged`（`new → triaged`、`reopened → triaged` 与手动回退 `attributed → triaged`）。`case.rejectAttribution` 自身把 `attributed` 拉回 `triaged` 但**不入队**——拒绝后由人决定何时用 `attribution.run` 重跑，避免自动死循环。
 - `attribution.run` 只接受 `triaged` case（其他状态 `400 invalid_params`）；手动 run 不改变 case 状态，只产生新提案。
 - 队列 `case-attribution`：producer binding `CASE_ATTRIBUTION`，consumer `max_batch_size = 10`、`max_retries = 3`。`wrangler dev` 自动模拟消费。
 - 消费者执行前复查 case 仍在 `triaged`，否则 ack 跳过且不写 run；至少一次投递语义下重复消息可能产生多个 `proposed` 行，旧行保留为历史。
