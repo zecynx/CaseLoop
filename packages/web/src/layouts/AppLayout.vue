@@ -48,6 +48,11 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["tenant_admin"],
   },
   {
+    to: "/admin/qj-integration",
+    labelKey: "layout.nav.qjIntegration",
+    roles: ["tenant_admin"],
+  },
+  {
     to: "/admin/members",
     labelKey: "layout.nav.members",
     roles: ["tenant_admin"],

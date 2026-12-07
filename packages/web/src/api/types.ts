@@ -66,3 +66,15 @@ export interface LatestRegressionRun {
   qjStatus: RegressionQjStatus | null;
   createdAt: string;
 }
+
+export type QjJudgingMode = "human_llm" | "llm_panel" | "llm_cascade";
+
+/** qjsIntegration.get response; the token is always a mask or empty. */
+export interface QjIntegration {
+  configured: boolean;
+  baseUrl?: string;
+  projectId?: string;
+  judgingMode?: QjJudgingMode;
+  llmConfigIds?: string[];
+  token: string;
+}

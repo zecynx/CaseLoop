@@ -9,6 +9,7 @@ import AuditPage from "./pages/admin/AuditPage.vue";
 import ConnectorsPage from "./pages/admin/ConnectorsPage.vue";
 import LlmProvidersPage from "./pages/admin/LlmProvidersPage.vue";
 import MembersPage from "./pages/admin/MembersPage.vue";
+import QjIntegrationPage from "./pages/admin/QjIntegrationPage.vue";
 import TokensPage from "./pages/admin/TokensPage.vue";
 import TrustPage from "./pages/admin/TrustPage.vue";
 import CaseDetailPage from "./pages/CaseDetailPage.vue";
@@ -56,6 +57,11 @@ export const routes = [
         path: "admin/llm-providers",
         name: "admin-llm-providers",
         component: LlmProvidersPage,
+      },
+      {
+        path: "admin/qj-integration",
+        name: "admin-qj-integration",
+        component: QjIntegrationPage,
       },
       {
         path: "admin/members",
