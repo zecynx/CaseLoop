@@ -1,3 +1,6 @@
+import "./actions/index";
+
+export * from "./actions";
 export * from "./auth/bootstrap";
 export * from "./auth/session";
 export * from "./auth/token";

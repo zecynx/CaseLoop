@@ -1,48 +1,65 @@
-import type { ActionServices, JobQueue } from "@caseloop/core/runtime/services";
 import type {
   AttributionQueueMessage,
   EnrichQueueMessage,
   PatrolQueueMessage,
 } from "@caseloop/core/queues";
+import type {
+  ActionServices,
+  AiRunner,
+  JobQueue,
+} from "@caseloop/core/runtime/services";
 import type { ActionEnvironment } from "../../actions/types";
 import type { Env } from "../../env";
 
-type Source = Partial<Env> & Partial<ActionEnvironment> & Partial<ActionServices>;
+export type ActionServicesInput =
+  | Partial<Env>
+  | ActionEnvironment
+  | ActionServices
+  | undefined;
+
+/** The union of Worker env names and core service names, read defensively. */
+interface BindingRecord {
+  credentialKey?: string;
+  CREDENTIAL_KEY?: string;
+  enrichQueue?: JobQueue<EnrichQueueMessage>;
+  CASE_ENRICH?: JobQueue<EnrichQueueMessage>;
+  patrolQueue?: JobQueue<PatrolQueueMessage>;
+  CASE_PATROL?: JobQueue<PatrolQueueMessage>;
+  attributionQueue?: JobQueue<AttributionQueueMessage>;
+  CASE_ATTRIBUTION?: JobQueue<AttributionQueueMessage>;
+  ai?: AiRunner;
+  AI?: AiRunner;
+}
 
 /**
  * Normalizes a Worker `Env` (or a legacy action environment / test double)
  * into the platform-neutral services the core consumes.
  */
-export function actionServices(source: Source | undefined): ActionServices {
+export function actionServices(
+  source: ActionServicesInput,
+): ActionServices {
   if (source === undefined) return {};
+  const record = source as BindingRecord;
 
   const services: ActionServices = {};
 
-  const credentialKey = source.credentialKey ?? source.CREDENTIAL_KEY;
+  const credentialKey = record.credentialKey ?? record.CREDENTIAL_KEY;
   if (credentialKey !== undefined) services.credentialKey = credentialKey;
 
-  const enrichQueue = source.enrichQueue ?? source.CASE_ENRICH;
-  if (enrichQueue !== undefined) {
-    services.enrichQueue = enrichQueue as JobQueue<EnrichQueueMessage>;
-  }
+  const enrichQueue = record.enrichQueue ?? record.CASE_ENRICH;
+  if (enrichQueue !== undefined) services.enrichQueue = enrichQueue;
 
-  const patrolQueue = source.patrolQueue ?? source.CASE_PATROL;
-  if (patrolQueue !== undefined) {
-    services.patrolQueue = patrolQueue as JobQueue<PatrolQueueMessage>;
-  }
+  const patrolQueue = record.patrolQueue ?? record.CASE_PATROL;
+  if (patrolQueue !== undefined) services.patrolQueue = patrolQueue;
 
-  const attributionQueue = source.attributionQueue ?? source.CASE_ATTRIBUTION;
+  const attributionQueue =
+    record.attributionQueue ?? record.CASE_ATTRIBUTION;
   if (attributionQueue !== undefined) {
-    services.attributionQueue =
-      attributionQueue as JobQueue<AttributionQueueMessage>;
+    services.attributionQueue = attributionQueue;
   }
 
-  const ai = source.ai ?? source.AI;
-  if (ai !== undefined) {
-    services.ai = {
-      run: (model, inputs) => ai.run(model as never, inputs as never),
-    };
-  }
+  const ai = record.ai ?? record.AI;
+  if (ai !== undefined) services.ai = ai;
 
   return services;
 }

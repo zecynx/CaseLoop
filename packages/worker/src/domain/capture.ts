@@ -1,254 +1,38 @@
-import { and, desc, eq, isNull, or } from "drizzle-orm";
-import { eventActor, findCase } from "../actions/case";
+// A1 compatibility wrapper; remove in A2.
 import {
-  decryptAuthConfig,
-  findConnector,
-  requireCredentialKey,
-} from "../actions/connector";
-import { ActionError, type Actor, type ActionEnvironment } from "../actions/types";
+  captureSnapshotCore as coreCaptureSnapshotCore,
+  type CaptureSnapshotDeps,
+  type CaptureSnapshotInput,
+  type SnapshotDto,
+} from "@caseloop/core/domain/capture";
+import type { Database } from "@caseloop/core/db/database";
 import {
-  fetchSearch,
-  requestTplSchema,
-  responseMapSchema,
-  type NormalizedItem,
-} from "../connector/rest";
-import type { DrizzleDb } from "../db/client";
-import { caseEvents, cases, snapshots } from "../db/schema";
-import {
-  computeDiff,
-  truncateRaw,
-  type DiffSummary,
-} from "./snapshot-diff";
+  actionServices,
+  type ActionServicesInput,
+} from "../adapters/cloudflare/services";
+import type { Actor } from "../actions/types";
 
-/** Raw responses are capped at 256 KiB per the snapshot retention spec. */
-export const RAW_JSON_CAP_BYTES = 262_144;
+export * from "@caseloop/core/domain/capture";
 
-const SNAPSHOT_FETCH_SIZE = 20;
-
-export const SNAPSHOT_TRIGGERS = [
-  "manual",
-  "enrichment",
-  "patrol",
-  "regression",
-] as const;
-
-export type SnapshotTrigger = (typeof SNAPSHOT_TRIGGERS)[number];
-
-export interface SnapshotDto {
-  id: string;
-  tenantId: string;
-  caseId: string | null;
-  connectorId: string;
-  query: string;
-  items: NormalizedItem[];
-  rawJson: string | null;
-  truncated: boolean;
-  diffSummary: DiffSummary | null;
-  trigger: SnapshotTrigger;
-  createdAt: Date;
-}
-
-export interface CaptureSnapshotDeps {
-  db: DrizzleDb;
-  env: ActionEnvironment;
+export interface LegacyCaptureSnapshotDeps {
+  db: Database;
+  env: ActionServicesInput;
   fetchFn?: typeof fetch;
-  /**
-   * Timeline actor for the case event. Actions pass their caller; background
-   * agents omit it and the event is attributed to the system.
-   */
   actor?: Actor;
 }
 
-export interface CaptureSnapshotInput {
-  tenantId: string;
-  connectorId: string;
-  query: string;
-  caseId?: string;
-  trigger: SnapshotTrigger;
-}
+type CoreCaptureDeps = Omit<CaptureSnapshotDeps, "services">;
 
-function systemActor(tenantId: string): Actor {
-  return {
-    type: "system",
-    userId: null,
-    tenantId,
-    role: null,
-    authMethod: "system",
-    scopes: ["*"],
-  };
-}
-
-function safeJsonParse(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-}
-
-export function parseItems(raw: string): NormalizedItem[] {
-  const parsed = safeJsonParse(raw);
-  return Array.isArray(parsed) ? (parsed as NormalizedItem[]) : [];
-}
-
-export function parseDiffSummary(raw: string | null): DiffSummary | null {
-  if (raw === null) return null;
-  const parsed = safeJsonParse(raw);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return null;
-  }
-  return parsed as DiffSummary;
-}
-
-/**
- * Previous snapshot in the same diff group. `caseId: null` is a first-class
- * group key, so the lookup uses `IS NULL` rather than equality.
- */
-async function findPreviousSnapshot(
-  db: DrizzleDb,
-  tenantId: string,
-  caseId: string | undefined,
-  connectorId: string,
-  query: string,
-) {
-  const [row] = await db
-    .select()
-    .from(snapshots)
-    .where(
-      and(
-        eq(snapshots.tenantId, tenantId),
-        eq(snapshots.connectorId, connectorId),
-        eq(snapshots.query, query),
-        caseId === undefined
-          ? isNull(snapshots.caseId)
-          : eq(snapshots.caseId, caseId),
-      ),
-    )
-    .orderBy(desc(snapshots.createdAt), desc(snapshots.id))
-    .limit(1);
-  return row;
-}
-
-/**
- * Shared capture path for the `snapshot.capture` action and the enrichment
- * queue consumer: decrypt → fetchSearch → truncate → diff → insert snapshot
- * (+ case timeline event when the capture belongs to a case).
- */
-export async function captureSnapshotCore(
-  deps: CaptureSnapshotDeps,
+/** Legacy env-shaped signature used by the patrol consumer until Task 5. */
+export function captureSnapshotCore(
+  deps: LegacyCaptureSnapshotDeps,
   input: CaptureSnapshotInput,
 ): Promise<SnapshotDto> {
-  const { db } = deps;
-  const fetchFn = deps.fetchFn ?? fetch;
-  const actor = deps.actor ?? systemActor(input.tenantId);
-
-  const connector = await findConnector(db, input.tenantId, input.connectorId);
-  if (connector === undefined) {
-    throw new ActionError(404, "not_found");
-  }
-
-  // Validate the case before spending a fetch (and before writing anything).
-  if (input.caseId !== undefined) {
-    const caseRow = await findCase(db, input.tenantId, input.caseId);
-    if (caseRow === undefined) {
-      throw new ActionError(404, "not_found");
-    }
-  }
-
-  const key = await requireCredentialKey(deps.env);
-  const auth = await decryptAuthConfig(key, connector.authConfig);
-
-  // The database is the source of truth; never hand fetchSearch a config that
-  // has not been validated.
-  const tplResult = requestTplSchema.safeParse(
-    safeJsonParse(connector.requestTpl),
-  );
-  if (!tplResult.success) {
-    throw new ActionError(500, "invalid_connector_config");
-  }
-  const mapResult = responseMapSchema.safeParse(
-    safeJsonParse(connector.responseMap),
-  );
-  if (!mapResult.success) {
-    throw new ActionError(500, "invalid_connector_config");
-  }
-
-  const result = await fetchSearch(fetchFn, {
-    endpoint: connector.endpoint,
-    requestTpl: tplResult.data,
-    responseMap: mapResult.data,
-    auth,
-    query: input.query,
-    size: SNAPSHOT_FETCH_SIZE,
-  });
-
-  const previous = await findPreviousSnapshot(
-    db,
-    input.tenantId,
-    input.caseId,
-    input.connectorId,
-    input.query,
-  );
-  const diffSummary =
-    previous === undefined
-      ? null
-      : computeDiff(parseItems(previous.items), result.items);
-
-  const id = crypto.randomUUID();
-  const now = new Date();
-  const raw = truncateRaw(result.rawJson, RAW_JSON_CAP_BYTES);
-  const row: typeof snapshots.$inferInsert = {
-    id,
-    tenantId: input.tenantId,
-    caseId: input.caseId ?? null,
-    connectorId: input.connectorId,
-    query: input.query,
-    items: JSON.stringify(result.items),
-    rawJson: raw.text,
-    truncated: raw.truncated,
-    diffSummary: diffSummary === null ? null : JSON.stringify(diffSummary),
-    trigger: input.trigger,
-    createdAt: now,
+  const coreDeps: CoreCaptureDeps & { services: ReturnType<typeof actionServices> } = {
+    db: deps.db,
+    services: actionServices(deps.env),
+    fetchFn: deps.fetchFn,
+    actor: deps.actor,
   };
-
-  if (input.caseId === undefined) {
-    await db.insert(snapshots).values(row);
-  } else {
-    // Same batch pattern as the case timeline writes: the snapshot, its
-    // timeline event, and the case's updatedAt land together.
-    await db.batch([
-      db.insert(snapshots).values(row),
-      db.insert(caseEvents).values({
-        id: crypto.randomUUID(),
-        caseId: input.caseId,
-        ...eventActor(actor),
-        kind: "snapshot",
-        payload: JSON.stringify({
-          snapshotId: id,
-          connectorId: input.connectorId,
-          query: input.query,
-          trigger: input.trigger,
-        }),
-        createdAt: now,
-      }),
-      db
-        .update(cases)
-        .set({ updatedAt: now })
-        .where(eq(cases.id, input.caseId)),
-    ]);
-  }
-
-  return {
-    id,
-    tenantId: input.tenantId,
-    caseId: input.caseId ?? null,
-    connectorId: input.connectorId,
-    query: input.query,
-    items: result.items,
-    rawJson: raw.text,
-    truncated: raw.truncated,
-    diffSummary,
-    trigger: input.trigger,
-    createdAt: now,
-  };
+  return coreCaptureSnapshotCore(coreDeps, input);
 }

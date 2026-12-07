@@ -8,7 +8,8 @@ import {
   readSessionWithRenewal,
   SESSION_TTL_SECONDS,
 } from "../auth/session";
-import { createDb, type DrizzleDb } from "../db/client";
+import { createDb } from "../db/client";
+import type { Database } from "@caseloop/core/db/database";
 import {
   apiTokens,
   memberships,
@@ -52,7 +53,7 @@ export function parseSessionCookie(header: string | undefined): string | null {
   return null;
 }
 
-async function findActiveUser(db: DrizzleDb, userId: string) {
+async function findActiveUser(db: Database, userId: string) {
   const [user] = await db
     .select()
     .from(users)
@@ -62,7 +63,7 @@ async function findActiveUser(db: DrizzleDb, userId: string) {
 }
 
 async function findMembershipRole(
-  db: DrizzleDb,
+  db: Database,
   userId: string,
   tenantId: string,
 ): Promise<MembershipRole | null> {
@@ -77,7 +78,7 @@ async function findMembershipRole(
 }
 
 async function touchTokenUsage(
-  db: DrizzleDb,
+  db: Database,
   token: { id: string; lastUsedAt: Date | null },
 ): Promise<void> {
   const now = Date.now();
@@ -99,7 +100,7 @@ async function touchTokenUsage(
 }
 
 async function resolveTokenActor(
-  db: DrizzleDb,
+  db: Database,
   token: string,
 ): Promise<Actor | null> {
   if (token === "") return null;
@@ -133,7 +134,7 @@ async function resolveTokenActor(
 }
 
 async function resolveSessionActor(
-  db: DrizzleDb,
+  db: Database,
   kv: KVNamespace,
   token: string,
 ): Promise<Actor | null> {
@@ -157,7 +158,7 @@ async function resolveSessionActor(
 
 async function resolveActor(
   c: Context<AppEnv>,
-  db: DrizzleDb,
+  db: Database,
 ): Promise<Actor | null> {
   try {
     const authorization = c.req.header("authorization");
