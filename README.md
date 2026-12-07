@@ -12,7 +12,7 @@
 
 ## 架构：命令层为中心
 
-所有领域操作都定义为**动作（Action）**，集中在 `packages/worker/src/actions/registry.ts` 注册。每个动作声明：
+所有领域操作都定义为**动作（Action）**，集中在 `packages/core/src/actions/registry.ts` 注册。每个动作声明：
 
 ```ts
 {
@@ -26,7 +26,7 @@
 }
 ```
 
-任何状态变更都必须经过 `dispatchAction`（`packages/worker/src/actions/dispatch.ts`），顺序固定为 **解析 → zod 校验 → 权限 → scope → trust → handler → 审计**。路由层不允许绕过命令层直接写库：
+任何状态变更都必须经过 `dispatchAction`（`packages/core/src/actions/dispatch.ts`），顺序固定为 **解析 → zod 校验 → 权限 → scope → trust → handler → 审计**。路由层不允许绕过命令层直接写库：
 
 ```
 Web UI (Vue) ─┐
@@ -53,10 +53,13 @@ Webhook ──────┘                                       ├─ zod �
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/worker` | Hono Worker API、命令层、D1 schema/迁移、KV 会话、审计、连接器、快照保留 Cron、补全 / 巡检 / 归因队列消费者、巡检 dispatcher、playbook 与 LLM 客户端 |
+| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 44 个动作、认证原语、连接器、快照/巡检/归因消费者、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
+| `packages/worker` | Cloudflare 适配层：Hono 路由、D1/KV/Queues/AI/ASSETS binding、Argon2 密码哈希、队列与 scheduled 入口；A1 期间保留兼容 shim |
 | `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：台账、详情（含归因卡片）、上报、巡检管理、连接器 / LLM Provider / 信任策略 / 令牌设置 |
 | `packages/mcp` | stdio MCP server：从动作注册表生成 `cl_*` 工具 |
 | `docs` | 设计文档与实施计划 |
+
+> **A1 过渡结构**：`packages/worker` 中带 `// A1 compatibility shim; remove in A2.` 的文件只做转导出或旧签名适配，不含业务逻辑；新代码应直接从 `@caseloop/core/*` 导入。schema 变更后运行 `pnpm --filter @caseloop/core db:generate`，迁移生成到 `packages/core/drizzle`。
 
 ## 快速开始
 
