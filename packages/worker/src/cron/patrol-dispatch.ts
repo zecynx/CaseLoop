@@ -1,68 +1,14 @@
-import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
-import type { DrizzleDb } from "../db/client";
-import { patrolTasks } from "../db/schema";
+// A1 compatibility wrapper; remove in A2.
+import { dispatchDuePatrolTasks as coreDispatchDuePatrolTasks } from "@caseloop/core/cron/patrol-dispatch";
+import type { Database } from "@caseloop/core/db/database";
 import type { Env } from "../env";
 
-/** The high-frequency dispatcher tick; one patrol run per due task. */
-export const PATROL_DISPATCH_CRON = "*/5 * * * *";
+export { PATROL_DISPATCH_CRON } from "@caseloop/core/cron/patrol-dispatch";
 
-/**
- * Cron entry point: find enabled tasks whose next run has arrived, advance
- * `nextRunAt` *before* enqueueing, then send one CASE_PATROL message per task.
- *
- * The optimistic update is deliberate: cron ticks can overlap, and the second
- * tick must observe the task as already scheduled instead of double-firing it.
- *
- * Returns the number of messages successfully enqueued.
- */
-export async function dispatchDuePatrolTasks(
-  db: DrizzleDb,
+/** Legacy env-shaped signature used by the worker scheduled handler. */
+export function dispatchDuePatrolTasks(
+  db: Database,
   env: Env,
 ): Promise<number> {
-  const queue = env.CASE_PATROL;
-  if (queue === undefined) {
-    console.warn("patrol: CASE_PATROL binding missing; dispatch skipped");
-    return 0;
-  }
-
-  const now = new Date();
-  const due = await db
-    .select()
-    .from(patrolTasks)
-    .where(
-      and(
-        eq(patrolTasks.enabled, true),
-        or(
-          isNull(patrolTasks.nextRunAt),
-          lte(patrolTasks.nextRunAt, now),
-        ),
-      ),
-    )
-    .orderBy(asc(patrolTasks.nextRunAt), asc(patrolTasks.createdAt));
-
-  let dispatched = 0;
-  for (const task of due) {
-    const nextRunAt = new Date(
-      now.getTime() + task.intervalMinutes * 60_000,
-    );
-    await db
-      .update(patrolTasks)
-      .set({ nextRunAt })
-      .where(
-        and(
-          eq(patrolTasks.id, task.id),
-          eq(patrolTasks.tenantId, task.tenantId),
-        ),
-      );
-
-    try {
-      await queue.send({ taskId: task.id, tenantId: task.tenantId });
-      dispatched += 1;
-    } catch (error) {
-      // The schedule has already advanced; log and let the next interval run.
-      console.error("patrol: enqueue failed", error);
-    }
-  }
-
-  return dispatched;
+  return coreDispatchDuePatrolTasks(db, env.CASE_PATROL);
 }

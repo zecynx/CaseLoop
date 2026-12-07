@@ -12,7 +12,14 @@ import * as schema from "./schema";
 
 export type { Database, DrizzleDb } from "@caseloop/core/db/database";
 
-export function createDb(env: Env): Database {
+/**
+ * D1 adapter surface: the portable port plus the raw driver handle. The extra
+ * `run`/`all` exist only so unmodified worker tests that annotated a handle as
+ * `DrizzleDb` keep compiling during A1; core only ever sees `Database`.
+ */
+export type WorkerDatabase = Database & DrizzleDb;
+
+export function createDb(env: Env): WorkerDatabase {
   const db = drizzle(env.DB, {
     schema,
   }) as unknown as DrizzleD1Database<typeof schema>;
@@ -38,5 +45,5 @@ export function createDb(env: Env): Database {
     },
   };
 
-  return attachDatabaseOps(db as unknown as DrizzleDb, ops);
+  return attachDatabaseOps(db as unknown as DrizzleDb, ops) as WorkerDatabase;
 }
