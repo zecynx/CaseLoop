@@ -1,6 +1,10 @@
 import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { findLlmProvider } from "../actions/llm-provider";
 import {
+  eventActor,
+  transitionCaseCore,
+} from "../actions/case";
+import {
   openPatrolCaseAction,
   patrolOpenCaseCore,
 } from "../actions/patrol";
@@ -13,6 +17,8 @@ import {
 } from "../crypto/credentials";
 import type { Database } from "../db/database";
 import {
+  caseEvents,
+  cases,
   patrolHits,
   patrolQueries,
   patrolRuns,
@@ -56,6 +62,7 @@ interface RunStats {
   hits: number;
   casesCreated: number;
   deduped: number;
+  reopened: number;
   errors: number;
   llmError?: string;
   truncated?: number;
@@ -70,6 +77,106 @@ function systemActor(tenantId: string): Actor {
     authMethod: "system",
     scopes: ["*"],
   };
+}
+
+/** The most recently touched closed case for an exact query in this tenant. */
+async function findClosedCaseForQuery(
+  db: Database,
+  tenantId: string,
+  query: string,
+) {
+  const [row] = await db
+    .select()
+    .from(cases)
+    .where(
+      and(
+        eq(cases.tenantId, tenantId),
+        eq(cases.query, query),
+        eq(cases.status, "closed"),
+      ),
+    )
+    .orderBy(desc(cases.updatedAt))
+    .limit(1);
+  return row;
+}
+
+/**
+ * v1 recurrence identity: a case with patrol history is the same problem only
+ * when a current rule was also seen historically; a manual case has no rule
+ * history, so exact query equality is the only signal available.
+ */
+async function isSameRecurrenceProblem(
+  db: Database,
+  tenantId: string,
+  caseId: string,
+  currentRules: string[],
+): Promise<boolean> {
+  const historical = await db
+    .select({ rule: patrolHits.rule })
+    .from(patrolHits)
+    .where(
+      and(
+        eq(patrolHits.tenantId, tenantId),
+        eq(patrolHits.caseId, caseId),
+      ),
+    );
+  if (historical.length === 0) return true;
+
+  const known = new Set(historical.map((row) => row.rule));
+  return currentRules.some((rule) => known.has(rule));
+}
+
+async function reopenRecurrence(
+  deps: PatrolConsumerDeps,
+  tenantId: string,
+  closedCase: typeof cases.$inferSelect,
+  hits: PatrolHitDraft[],
+  snapshot: SnapshotDto,
+  hitIds: string[],
+  runId: string,
+): Promise<void> {
+  const { db, services } = deps;
+
+  await transitionCaseCore(
+    { db, services },
+    systemActor(tenantId),
+    closedCase.id,
+    "reopened",
+  );
+
+  await db.insert(caseEvents).values({
+    id: crypto.randomUUID(),
+    caseId: closedCase.id,
+    ...eventActor(systemActor(tenantId)),
+    kind: "evidence",
+    payload: JSON.stringify({
+      patrol: true,
+      hits,
+      snapshotId: snapshot.id,
+      recurrence: true,
+    }),
+    createdAt: new Date(),
+  });
+
+  await db
+    .update(patrolHits)
+    .set({ caseId: closedCase.id })
+    .where(
+      and(
+        eq(patrolHits.tenantId, tenantId),
+        inArray(patrolHits.id, hitIds),
+      ),
+    );
+
+  // System-agent mutation audit; writeAuditLog is best-effort by design.
+  await writeAuditLog(db, {
+    tenantId,
+    userId: null,
+    action: "patrol.reopenCase",
+    entity: "case",
+    entityId: closedCase.id,
+    detail: { runId, hitCount: hits.length },
+  });
 }
 
 /** JSON columns are written by the action layer; reads stay defensive. */
@@ -206,6 +313,7 @@ export async function processPatrolMessage(
       hits: 0,
       casesCreated: 0,
       deduped: 0,
+      reopened: 0,
       errors: 0,
     };
 
@@ -372,6 +480,45 @@ export async function processPatrolMessage(
         })),
       );
       stats.hits += hits.length;
+
+      // Recurrence detection runs before the openCase trust gate: a closed case
+      // hit by the same problem is reopened regardless of the tenant's
+      // "create a case" confirmation policy.
+      const closedCase = await findClosedCaseForQuery(
+        db,
+        message.tenantId,
+        patrolQuery.query,
+      );
+      if (
+        closedCase !== undefined &&
+        (await isSameRecurrenceProblem(
+          db,
+          message.tenantId,
+          closedCase.id,
+          hits.map((hit) => hit.rule),
+        ))
+      ) {
+        try {
+          await reopenRecurrence(
+            deps,
+            message.tenantId,
+            closedCase,
+            hits,
+            snapshot,
+            hitIds,
+            runId,
+          );
+          stats.reopened += 1;
+          continue;
+        } catch (error) {
+          // A concurrent human transition won the race; fall back to the
+          // normal open/dedupe path rather than losing the hit.
+          console.error(
+            "patrol: recurrence reopen failed; falling back to open",
+            error,
+          );
+        }
+      }
 
       if (trust === null) {
         trust = await resolveTrust(

@@ -359,6 +359,7 @@ describe("patrol consumer", () => {
       hits: 1,
       casesCreated: 1,
       deduped: 0,
+      reopened: 0,
       errors: 0,
     });
 
@@ -909,5 +910,212 @@ describe("patrol consumer", () => {
     });
 
     expect(await db.select().from(patrolRuns)).toHaveLength(0);
+  });
+
+  it("reopens a closed case on the same rule and counts the recurrence", async () => {
+    const connectorId = await createConnector();
+    const taskId = await seedTask({
+      connectorId,
+      ruleConfig: JSON.stringify({ zeroResults: true }),
+    });
+    await seedQueries([{ query: "复发查询", layer: "A" }]);
+
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId,
+      tenantId,
+    });
+    const [created] = await db.select().from(cases);
+    await db
+      .update(cases)
+      .set({ status: "closed" })
+      .where(eq(cases.id, created.id));
+
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId,
+      tenantId,
+    });
+
+    const [after] = await db
+      .select()
+      .from(cases)
+      .where(eq(cases.id, created.id));
+    expect(after.status).toBe("reopened");
+    expect(after.recurrenceCount).toBe(1);
+
+    const hits = await hitsOf(taskId);
+    expect(hits).toHaveLength(2);
+    expect(hits.every((hit) => hit.caseId === created.id)).toBe(true);
+
+    const evidence = await patrolEvidence(created.id);
+    expect(evidence.some((payload) => payload.recurrence === true)).toBe(true);
+
+    const audits = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, "patrol.reopenCase"));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      entity: "case",
+      entityId: created.id,
+    });
+
+    const runs = await db
+      .select()
+      .from(patrolRuns)
+      .where(eq(patrolRuns.taskId, taskId));
+    expect(parsedStats(runs.at(-1)?.stats ?? null)).toMatchObject({
+      reopened: 1,
+    });
+  });
+
+  it("dedupes onto a reopened case instead of reopening it again", async () => {
+    const connectorId = await createConnector();
+    const taskId = await seedTask({
+      connectorId,
+      ruleConfig: JSON.stringify({ zeroResults: true }),
+    });
+    await seedQueries([{ query: "复发去重", layer: "A" }]);
+
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId,
+      tenantId,
+    });
+    const [created] = await db.select().from(cases);
+    await db
+      .update(cases)
+      .set({ status: "closed" })
+      .where(eq(cases.id, created.id));
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId,
+      tenantId,
+    });
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId,
+      tenantId,
+    });
+
+    const [after] = await db
+      .select()
+      .from(cases)
+      .where(eq(cases.id, created.id));
+    expect(after.status).toBe("reopened");
+    expect(after.recurrenceCount).toBe(1);
+    expect(await db.select().from(cases)).toHaveLength(1);
+
+    const runs = await db
+      .select()
+      .from(patrolRuns)
+      .where(eq(patrolRuns.taskId, taskId));
+    expect(parsedStats(runs.at(-1)?.stats ?? null)).toMatchObject({
+      deduped: 1,
+      reopened: 0,
+    });
+  });
+
+  it("opens a new case when a closed case is hit by a different rule", async () => {
+    const connectorId = await createConnector();
+    const zeroTask = await seedTask({
+      connectorId,
+      ruleConfig: JSON.stringify({ zeroResults: true }),
+    });
+    await seedQueries([{ query: "不同规则", layer: "A" }]);
+
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId: zeroTask,
+      tenantId,
+    });
+    const [closed] = await db.select().from(cases);
+    await db
+      .update(cases)
+      .set({ status: "closed" })
+      .where(eq(cases.id, closed.id));
+
+    // A previous non-empty snapshot makes the count-drop rule hit. Drop the
+    // first run's empty snapshots so the previous lookup cannot pick them.
+    await db.delete(snapshots).where(eq(snapshots.query, "不同规则"));
+    const previousItems = Array.from({ length: 20 }, (_, index) => ({
+      item_id: `old-${index}`,
+      title: `Old ${index}`,
+      category: "鞋类",
+      imageUrl: null,
+      price: "100",
+      attrs: null,
+      rank: index + 1,
+    }));
+    await db.insert(snapshots).values({
+      id: crypto.randomUUID(),
+      tenantId,
+      caseId: null,
+      connectorId,
+      query: "不同规则",
+      items: JSON.stringify(previousItems),
+      rawJson: null,
+      truncated: false,
+      diffSummary: null,
+      trigger: "patrol",
+    });
+
+    const dropTask = await seedTask({
+      connectorId,
+      ruleConfig: JSON.stringify({
+        zeroResults: false,
+        resultCountDropPct: 30,
+      }),
+    });
+    const candidate = Array.from({ length: 10 }, (_, index) => ({
+      id: `new-${index}`,
+      title: `New ${index}`,
+      category: "鞋类",
+    }));
+    await processPatrolMessage(
+      await deps(stubFetch(() => searchResponse(candidate))),
+      { taskId: dropTask, tenantId },
+    );
+
+    const [stillClosed] = await db
+      .select()
+      .from(cases)
+      .where(eq(cases.id, closed.id));
+    expect(stillClosed.status).toBe("closed");
+    expect(stillClosed.recurrenceCount).toBe(0);
+    expect(await db.select().from(cases)).toHaveLength(2);
+
+    const runs = await db
+      .select()
+      .from(patrolRuns)
+      .where(eq(patrolRuns.taskId, dropTask));
+    expect(parsedStats(runs.at(-1)?.stats ?? null)).toMatchObject({
+      casesCreated: 1,
+      reopened: 0,
+    });
+  });
+
+  it("reopens a closed manual case with no patrol history", async () => {
+    const connectorId = await createConnector();
+    const taskId = await seedTask({
+      connectorId,
+      ruleConfig: JSON.stringify({ zeroResults: true }),
+    });
+    await seedQueries([{ query: "人工复发", layer: "A" }]);
+
+    const caseId = crypto.randomUUID();
+    await db.insert(cases).values({
+      id: caseId,
+      tenantId,
+      query: "人工复发",
+      source: "manual",
+      status: "closed",
+      severity: "medium",
+      recurrenceCount: 0,
+    });
+
+    await processPatrolMessage(await deps(stubFetch(() => searchResponse([]))), {
+      taskId,
+      tenantId,
+    });
+
+    const [after] = await db.select().from(cases).where(eq(cases.id, caseId));
+    expect(after.status).toBe("reopened");
+    expect(after.recurrenceCount).toBe(1);
   });
 });
