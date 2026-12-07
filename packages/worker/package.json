@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "wrangler dev",
     "test": "vitest run",
+    "typecheck": "tsc --noEmit",
     "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
+    "@caseloop/core": "workspace:*",
     "@hono/zod-validator": "^0.9.1",
     "argon2-wasm-edge": "^1.0.23",
     "drizzle-orm": "^0.45.4",
@@ -18,7 +20,6 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261125.1",
-    "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
     "wrangler": "^4.168.0"

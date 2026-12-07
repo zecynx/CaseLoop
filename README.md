@@ -467,7 +467,7 @@ pnpm --filter worker run deploy
 
 | 资源 | 绑定 / 名称 | 用途 | 创建方式 |
 | --- | --- | --- | --- |
-| D1 数据库 | `DB` / `caseloop-db` | 业务数据（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create caseloop-db` |
+| D1 数据库 | `DB` / `caseloop-db` | 业务数据（Drizzle ORM，迁移在 `packages/core/drizzle`） | `wrangler d1 create caseloop-db` |
 | KV namespace | `SESSIONS` | 登录会话（7 天滑动过期） | `wrangler kv namespace create SESSIONS` |
 | Queue | `CASE_ENRICH` / `case-enrich` | 补全 Agent 消息（`case.create` 生产，消费者异步抓快照） | `wrangler queues create case-enrich` |
 | Queue | `CASE_PATROL` / `case-patrol` | 巡检消息（`*/5` dispatcher 与 `patrolTask.run` 生产） | `wrangler queues create case-patrol` |

@@ -9,7 +9,10 @@ import { defineConfig } from "vitest/config";
 export default defineConfig(async () => {
   // Read drizzle-kit generated migrations so tests can apply them to D1.
   const migrations = await readD1Migrations(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), "drizzle"),
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../core/drizzle",
+    ),
   );
 
   return {
