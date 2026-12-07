@@ -6,14 +6,16 @@
 
 **Architecture:** `case.transition → pending_regression` 投递 `CASE_REGRESSION` 队列（与 M5 归因同一模式）→ 消费者解析连接器、抓 regression 快照、按来源分流判定（`domain/regression-rules.ts` 纯函数重放 / `proposeRegressionVerdict` LLM diff）→ failed 时系统 actor 走 `transitionCaseCore` 自动退回 fixing。命中现场（snapshot_id + ruleConfig）在 M4 消费者写入时冻结到 `patrol_hits`。巡检消费者对 closed case 的同类命中路由到 `transitionCaseCore → reopened`。QJ 互通 = 租户级加密配置 + 独立 QJ 客户端 + 回归消费者内的异步轮询轨（delaySeconds 自投递），本地判定从不等待 QJ。
 
-**Tech Stack:** Cloudflare Workers + Hono + D1 (drizzle) + Queues + Vue 3 + vitest-pool-workers。
+**Tech Stack:** `@caseloop/core`（平台无关领域层）+ Cloudflare Workers + Hono + D1 (drizzle) + Queues + Vue 3 + vitest-pool-workers。
+
+> **A1 后适配（2026-12-07）**：schema/actions/domain/consumers/cron 已在 `packages/core`，worker 只保留 Cloudflare 适配与队列入口。本计划已把路径与端口接口改为 `Database` / `ActionServices` / `PasswordHasher`；业务逻辑一律进 core，worker 不新增兼容 shim（新增测试仍沿用既有 worker/D1 测试设施，通过 `@caseloop/core/*` 直接测 core 模块）。
 
 **Spec:** `docs/superpowers/specs/2026-12-06-m6-regression-design.md`（M6 全部裁决与 spike 结论——**计划与该文档冲突时以该文档为准**）；`docs/2026-12-05-search-badcase-design.md`（:21–22/:74–76 状态机与判定、:81 RegressionRun/QJ 互通、:90 信任默认、:103 M6 范围）。
 
 ## Global Constraints
 
 - M1–M5 全部 Global Constraints 继续生效（命令层强制、错误信封 `{error: code}`、审计脱敏、Conventional Commits、测试约定、CaseLoop 命名、tenant_id 列无 FK、JSON 列读取防御性解析）。
-- 迁移走 `pnpm --filter worker exec drizzle-kit generate`，检查 SQL 只含本批变更（预计 0005）。
+- 迁移走 `pnpm --filter @caseloop/core db:generate`（输出 `packages/core/drizzle`），检查 SQL 只含本批变更（预计 0005）。
 - 命中现场冻结列（`patrol_hits.snapshot_id` / `rule_config`）由 M4 消费者写入；**重放禁止时间窗启发式**（设计 §命中现场冻结）。
 - 消费者的系统 actor 迁移不走 dispatch：`transitionCaseCore` 共用实现 + 消费者侧手动 `writeAuditLog`（M4 先例）。
 - `llm_diff` 的 baseline 与 candidate 必须同连接器；`no_connector` / `no_baseline` / `case_moved` / `capture_failed` 都是 run `error`（不是 `failed`）。
@@ -35,8 +37,9 @@
 ### Task 1: D1 迁移 + CASE_REGRESSION 绑定
 
 **Files:**
-- Modify: `packages/worker/src/db/schema.ts`
-- Modify: `packages/worker/src/env.ts`
+- Modify: `packages/core/src/db/schema.ts`
+- Modify: `packages/core/src/queues.ts`、`packages/core/src/runtime/services.ts`
+- Modify: `packages/worker/src/env.ts`、`packages/worker/src/adapters/cloudflare/services.ts`
 - Modify: `packages/worker/wrangler.toml`
 - Test: `packages/worker/test/db-m6.test.ts`
 
@@ -45,12 +48,12 @@
   - `patrolHits` 加两列：`snapshotId`（text nullable）、`ruleConfig`（text nullable，JSON `{ruleConfig, llmThreshold, sampleSize}`）
   - `regressionRuns`（`regression_runs`）：id、tenantId、caseId、status `enum ["running","passed","failed","error"]`、verdictMethod `enum ["rule_replay","llm_diff"]` nullable、baselineSnapshotId nullable、candidateSnapshotId nullable、verdict（JSON text）nullable、reason（text）nullable、qjRoundId nullable、qjStatus `enum ["pending","done","failed"]` nullable、qjMetrics（JSON text）nullable、startedAt、finishedAt nullable、createdAt；index (tenantId, caseId)
   - `qjIntegrations`（`qj_integrations`）：tenantId（pk）、config（text，enc:v1 加密 JSON）、createdAt、updatedAt
-  - `RegressionQueueMessage = { caseId: string; tenantId: string; runId?: string; qjPoll?: boolean; qjPollAttempts?: number }`；Env：`CASE_REGRESSION?: Queue<RegressionQueueMessage>`
+  - `RegressionQueueMessage = { caseId: string; tenantId: string; runId?: string; qjPoll?: boolean; qjPollAttempts?: number }`（`core/src/queues.ts`）；`ActionServices.regressionQueue?: JobQueue<RegressionQueueMessage>`；worker `Env`：`CASE_REGRESSION?: Queue<RegressionQueueMessage>`，`actionServices` 映射到 `regressionQueue`
   - wrangler：producer+consumer `case-regression`（max_batch_size 10, max_retries 3）
 
 - [ ] **Step 1: 写失败测试** `test/db-m6.test.ts`（沿用 db-m5.test.ts 惯例）：regression_runs 插入/读取往返（可空列 null）；qj_integrations config 往返；patrol_hits 两新列可写可读。
 - [ ] **Step 2: 运行确认失败** `pnpm --filter worker test test/db-m6.test.ts` → FAIL（表/列不存在）。
-- [ ] **Step 3: schema.ts 追加两表 + 两列 + 类型导出**；`drizzle-kit generate`；检查 SQL 只含 CREATE/ALTER/INDEX 本批变更。
+- [ ] **Step 3: schema.ts 追加两表 + 两列 + 类型导出**；`pnpm --filter @caseloop/core db:generate`；检查 `packages/core/drizzle/0005_*.sql` 只含 CREATE/ALTER/INDEX 本批变更。
 - [ ] **Step 4: env.ts + wrangler.toml** 按 Produces 逐字修改。
 - [ ] **Step 5: 全量测试绿 + tsc 干净**。
 - [ ] **Step 6: Commit** `feat: m6 schema for regression runs and qj integration`
@@ -58,8 +61,8 @@
 ### Task 2: 命中现场冻结 + 规则重放域模块
 
 **Files:**
-- Modify: `packages/worker/src/patrol/consumer.ts`（hit insert 两字段）
-- Create: `packages/worker/src/domain/regression-rules.ts`
+- Modify: `packages/core/src/patrol/consumer.ts`（hit insert 两字段）
+- Create: `packages/core/src/domain/regression-rules.ts`
 - Test: `packages/worker/test/regression-rules.test.ts`（新建）、`test/patrol-consumer.test.ts`（追加断言）
 
 **Interfaces:**
@@ -79,15 +82,15 @@
 ### Task 3: transitionCaseCore 抽取 + 回归动作集 + case.get 扩展
 
 **Files:**
-- Modify: `packages/worker/src/actions/case.ts`（抽 core、transition handler 委托、`pending_regression` 入队、case.get）
-- Create: `packages/worker/src/actions/regression.ts`
-- Modify: `packages/worker/src/actions/index.ts`
+- Modify: `packages/core/src/actions/case.ts`（抽 core、transition handler 委托、`pending_regression` 入队、case.get）
+- Create: `packages/core/src/actions/regression.ts`
+- Modify: `packages/core/src/actions/index.ts`
 - Test: `packages/worker/test/regressions.test.ts`（新建）、`test/cases.test.ts`（追加 case.get 断言）
 
 **Interfaces:**
 - Consumes: `TransitionQueueMessage` 不适用；`RegressionQueueMessage`（T1）；`findCase`/`serializeCase`/`eventActor`/`assertTransition`/`InvalidTransition`/`caseWritePermission`/`caseReadPermission`/`enqueueAttribution`（既有）
 - Produces:
-  - `transitionCaseCore(deps: { db: DrizzleDb; env: ActionEnvironment }, actor: Actor, id: string, to: CaseStatus): Promise<CaseDto>`——行为与现 handler 完全一致（404/409、复发计数、triaged 清归因、batch 状态+transition 事件），外加：`to === "pending_regression"` 时 `startRegressionRunCore` 建 run 行并投递（binding 缺失/发送失败 console.error + 返回照常，run 留 running）；`to === "triaged"` 的归因入队逻辑移入 core。**不写审计**（dispatch 职责不变）
+  - `transitionCaseCore(deps: { db: Database; services: ActionServices }, actor: Actor, id: string, to: CaseStatus): Promise<CaseDto>`——行为与现 handler 完全一致（404/409、复发计数、triaged 清归因、batch 状态+transition 事件），外加：`to === "pending_regression"` 时 `startRegressionRunCore` 建 run 行并投递（binding 缺失/发送失败 console.error + 返回照常，run 留 running）；`to === "triaged"` 的归因入队逻辑移入 core。**不写审计**（dispatch 职责不变）
   - `startRegressionRunCore(deps, tenantId: string, caseId: string): Promise<{ runId: string; enqueued: boolean }>`——插入 regressionRuns（status running、startedAt now、verdictMethod null）+ 投递 `{caseId, tenantId, runId}`；binding 缺失/失败 → warn、enqueued false（run 行保留，供人工重跑）
   - 动作 `regression.run`：输入 `{caseId}`；member/admin；trustDefault `auto`；case 必须 `pending_regression`（否则 400 `invalid_params`）；新建 run + 投递（binding 缺失 enqueued:false）；audit entity "case" entityId caseId；输出 `{runId, enqueued}`
   - `serializeRegressionRun(row: typeof regressionRuns.$inferSelect): RegressionRunDto`——**导出**供 T4/T8 复用；`RegressionRunDto` 字段：id、status、verdictMethod、verdict（防御性解析 JSON）、reason、qjStatus、qjMetrics（防御性解析）、startedAt、finishedAt、createdAt
@@ -104,14 +107,14 @@
 ### Task 4: 回归消费者主路径（规则重放判定 + 错误分类 + failed→fixing）
 
 **Files:**
-- Create: `packages/worker/src/regression/consumer.ts`
+- Create: `packages/core/src/regression/consumer.ts`
 - Modify: `packages/worker/src/enrich/consumer.ts`（handleQueue 增加 case-regression 分支）
 - Test: `packages/worker/test/regression-consumer.test.ts`
 
 **Interfaces:**
 - Consumes: `findCase`、`transitionCaseCore`（T3）、`startRegressionRunCore` 消息形状（T1）、`captureSnapshotCore`/`parseItems`/`SnapshotDto`、`replayPatrolRules`/`parseFrozenRuleConfig`（T2）、`findLlmProvider`+`loadCredentialKey`/`decryptCredential`（M4 resolvePatrolProvider 同款）、`judgeRelevance`、`writeAuditLog`、`caseEvents`/`snapshots`/`patrolHits`/`patrolTasks`/`searchConnectors`/`regressionRuns`
 - Produces:
-  - `processRegressionMessage(deps: { db: DrizzleDb; env: Env; fetchFn: typeof fetch; ai?: LlmAiBinding }, message: RegressionQueueMessage): Promise<void>`
+  - `processRegressionMessage(deps: { db: Database; services: ActionServices; fetchFn: typeof fetch }, message: RegressionQueueMessage): Promise<void>`（AI 走 `services.ai`）
   - `serializeRegressionRun(row): RegressionRunDto`（供 T3 list 复用——T3 实现时先内联，T4 抽出共用；或 T3 直接 export 供 T4 cron）→ 本计划规定：T3 在 `actions/regression.ts` 定义并导出 `serializeRegressionRun`，T4 导入
   - `systemActor(tenantId): Actor`（本地函数，M4 先例）
   - 流程（不含 QJ 轨，T8 追加）：
@@ -136,10 +139,10 @@
 ### Task 5: LLM diff 判定 + regression LLM purpose
 
 **Files:**
-- Modify: `packages/worker/src/db/schema.ts`（LlmPurpose 加 "regression"）
-- Modify: `packages/worker/src/actions/llm-provider.ts`（LLM_PURPOSES）
-- Modify: `packages/worker/src/domain/llm.ts`（`REGRESSION_SYSTEM_PROMPT` + `proposeRegressionVerdict`）
-- Modify: `packages/worker/src/regression/consumer.ts`（llm_diff 路径 + 降级路径补完）
+- Modify: `packages/core/src/db/schema.ts`（LlmPurpose 加 "regression"）
+- Modify: `packages/core/src/actions/llm-provider.ts`（LLM_PURPOSES）
+- Modify: `packages/core/src/domain/llm.ts`（`REGRESSION_SYSTEM_PROMPT` + `proposeRegressionVerdict`）
+- Modify: `packages/core/src/regression/consumer.ts`（llm_diff 路径 + 降级路径补完）
 - Test: `packages/worker/test/llm.test.ts`（追加）、`test/regression-consumer.test.ts`（追加）、`test/llm-providers.test.ts`（追加 purpose）
 - Modify: `packages/web/src/api/types.ts`（LlmPurpose 联合）、`packages/web/src/locales/zh-CN.ts`（purposes 文案）——仅类型/文案，无 UI 交互变化
 
@@ -161,7 +164,7 @@
 ### Task 6: 复发检测（巡检命中已关闭 case → reopen）
 
 **Files:**
-- Modify: `packages/worker/src/patrol/consumer.ts`
+- Modify: `packages/core/src/patrol/consumer.ts`
 - Test: `packages/worker/test/patrol-consumer.test.ts`（追加）
 
 **Interfaces:**
@@ -181,9 +184,9 @@
 ### Task 7: QueryJudge 客户端 + qjsIntegration 动作
 
 **Files:**
-- Create: `packages/worker/src/qj/client.ts`
-- Create: `packages/worker/src/actions/qj-integration.ts`
-- Modify: `packages/worker/src/actions/index.ts`
+- Create: `packages/core/src/qj/client.ts`
+- Create: `packages/core/src/actions/qj-integration.ts`
+- Modify: `packages/core/src/actions/index.ts`
 - Test: `packages/worker/test/qj-client.test.ts`、`test/qj-integration.test.ts`
 
 **Interfaces:**
@@ -198,7 +201,7 @@
   - `qjImportResults(config, roundId, items: NormalizedItem[], query: string): Promise<void>`（jsonl `{query, product_id, title, rank: index+1, category, price}`）
   - `qjStartRound(config, roundId)`；`qjProgress(config, roundId): Promise<{status: string; percent?: number}>`（GET progress）；`qjMetrics(config, roundId): Promise<unknown>`（GET metrics）
   - 动作：`qjsIntegration.set`（admin；`{baseUrl, projectId, token, judgingMode, llmConfigIds}`；整 JSON encryptCredential 后 upsert tenantId；audit entity "qj_integration"）；`qjsIntegration.get`（admin 读；`{configured, baseUrl?, projectId?, judgingMode?, llmConfigIds?, token:"••••"|""}`，解密失败 503）；`qjsIntegration.delete`（admin；不存在幂等成功）
-  - `loadQjConfig(db, env, tenantId): Promise<QjConfig | null>`——供 T8；未配置/key 缺失/解密失败 → null（never throws）
+  - `loadQjConfig(db, services, tenantId): Promise<QjConfig | null>`——供 T8；未配置/key 缺失/解密失败 → null（never throws）
 
 - [ ] **Step 1: 失败测试**：qj-client 用桩 fetch 断言 URL/method/body/jsonl 行形状/超时信号/Bearer；QjError 分类。qj-integration：set→get 往返（token 掩码、密文落库非明文）、set 覆盖更新、delete 幂等、key 缺失 503、human_llm 1 个 id / panel 2 个 / 重复 id 400、viewer 403、audit。
 - [ ] **Step 2: 运行确认失败**。
@@ -209,7 +212,7 @@
 ### Task 8: 回归消费者 QJ 轨（建轮/导入/启动/轮询/指标写回）
 
 **Files:**
-- Modify: `packages/worker/src/regression/consumer.ts`
+- Modify: `packages/core/src/regression/consumer.ts`
 - Test: `packages/worker/test/qj-track.test.ts`（新建）
 
 **Interfaces:**
