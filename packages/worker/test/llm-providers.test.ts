@@ -27,7 +27,7 @@ const tenantB = "tenant-llm-b";
 interface LlmProviderDto {
   id: string;
   name: string;
-  purpose: "patrol" | "attribution" | "description";
+  purpose: "patrol" | "attribution" | "description" | "regression";
   type: "openai_compat" | "workers_ai";
   baseUrl: string | null;
   model: string;
@@ -140,6 +140,16 @@ beforeEach(async () => {
 });
 
 describe("llm provider actions", () => {
+  it("accepts the regression purpose and resolves it by purpose", async () => {
+    const created = await createProvider(makeActor(tenantA), {
+      purpose: "regression",
+    });
+
+    expect(created.purpose).toBe("regression");
+    const selected = await findLlmProvider(db, tenantA, "regression");
+    expect(selected?.id).toBe(created.id);
+  });
+
   it("create stores the encrypted api key; list returns hasApiKey only", async () => {
     const created = await createProvider(makeActor(tenantA));
 

@@ -616,6 +616,7 @@ export default {
         patrol: "巡检判定",
         attribution: "归因推理",
         description: "描述生成",
+        regression: "回归判定",
       },
       types: {
         openai_compat: "OpenAI 兼容",

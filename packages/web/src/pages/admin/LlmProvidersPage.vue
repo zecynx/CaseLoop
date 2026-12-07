@@ -8,7 +8,7 @@ import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
 import UiTable from "../../ui/UiTable.vue";
 
-type LlmPurpose = "patrol" | "attribution" | "description";
+type LlmPurpose = "patrol" | "attribution" | "description" | "regression";
 type LlmProviderType = "openai_compat" | "workers_ai";
 
 interface LlmProvider {
@@ -25,7 +25,12 @@ interface LlmProvider {
   updatedAt: string;
 }
 
-const LLM_PURPOSES: LlmPurpose[] = ["patrol", "attribution", "description"];
+const LLM_PURPOSES: LlmPurpose[] = [
+  "patrol",
+  "attribution",
+  "description",
+  "regression",
+];
 const LLM_PROVIDER_TYPES: LlmProviderType[] = [
   "openai_compat",
   "workers_ai",

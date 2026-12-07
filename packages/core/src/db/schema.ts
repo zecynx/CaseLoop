@@ -242,7 +242,7 @@ export const trustPolicies = sqliteTable(
   (t) => [primaryKey({ columns: [t.tenantId, t.action] })],
 );
 
-export type LlmPurpose = "patrol" | "attribution" | "description";
+export type LlmPurpose = "patrol" | "attribution" | "description" | "regression";
 export type LlmProviderType = "openai_compat" | "workers_ai";
 
 export const llmProviders = sqliteTable("llm_providers", {
@@ -250,7 +250,7 @@ export const llmProviders = sqliteTable("llm_providers", {
   tenantId: text("tenant_id").notNull(),
   name: text("name").notNull(),
   purpose: text("purpose", {
-    enum: ["patrol", "attribution", "description"],
+    enum: ["patrol", "attribution", "description", "regression"],
   }).notNull(),
   type: text("type", { enum: ["openai_compat", "workers_ai"] }).notNull(),
   baseUrl: text("base_url"), // nullable；openai_compat 必填

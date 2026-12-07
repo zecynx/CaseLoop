@@ -79,14 +79,17 @@ async function createConnector(tenant = tenantId): Promise<string> {
   return result.id;
 }
 
-async function createPatrolProvider(tenant = tenantId): Promise<void> {
+async function createPatrolProvider(
+  tenant = tenantId,
+  purpose: "patrol" | "regression" = "patrol",
+): Promise<void> {
   await dispatchAction(
     { db, kv: testEnv.SESSIONS, env: { CREDENTIAL_KEY: HEX_KEY } },
     { ...actor, tenantId: tenant },
     "llmProvider.create",
     {
       name: "Patrol LLM",
-      purpose: "patrol",
+      purpose,
       type: "openai_compat",
       baseUrl: "https://llm.example.com/v1",
       model: "test-model",
@@ -245,12 +248,27 @@ function searchResponse(items: NormalizedItem[]): Response {
   });
 }
 
-function chatResponse(scores: number[]): Response {
+function chatContent(content: string): Response {
   return jsonResponse({
-    choices: [
-      { message: { role: "assistant", content: JSON.stringify({ scores }) } },
-    ],
+    choices: [{ message: { role: "assistant", content } }],
   });
+}
+
+function chatResponse(scores: number[]): Response {
+  return chatContent(JSON.stringify({ scores }));
+}
+
+function regressionChat(
+  overrides: Record<string, unknown> = {},
+): Response {
+  return chatContent(
+    JSON.stringify({
+      passed: true,
+      confidence: 80,
+      reasoning: "候选结果已恢复。",
+      ...overrides,
+    }),
+  );
 }
 
 interface FetchCall {
@@ -554,6 +572,149 @@ describe("regression consumer rule replay", () => {
     expect((await runOf(runId))?.status).toBe("failed");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url.startsWith("https://search.example.com")).toBe(true);
+  });
+});
+
+describe("regression consumer llm diff", () => {
+  it.each([
+    { name: "passes", passed: true, status: "passed" },
+    { name: "fails", passed: false, status: "failed" },
+  ])(
+    "$name a manual case from the before/after diff",
+    async ({ passed, status }) => {
+      const connectorId = await createConnector();
+      await createPatrolProvider(tenantId, "regression");
+      const caseId = await seedCase(
+        "pending_regression",
+        tenantId,
+        "人工 badcase",
+      );
+      const runId = await seedRun(caseId);
+      await seedSnapshot({
+        caseId,
+        connectorId,
+        query: "人工 badcase",
+        items: manyItems(3),
+      });
+      const { fetchFn, calls } = routedFetch({
+        search: () => searchResponse(manyItems(4)),
+        chat: () => regressionChat({ passed, confidence: 70 }),
+      });
+
+      await process(caseId, runId, fetchFn);
+
+      const run = await runOf(runId);
+      expect(run).toMatchObject({ status, verdictMethod: "llm_diff" });
+      expect(JSON.parse(run?.verdict ?? "null")).toMatchObject({
+        method: "llm_diff",
+        passed,
+        confidence: 70,
+      });
+      expect(
+        calls.some((call) => call.url.startsWith("https://llm.example.com")),
+      ).toBe(true);
+      const [caseRow] = await db
+        .select()
+        .from(cases)
+        .where(eq(cases.id, caseId));
+      expect(caseRow?.status).toBe(
+        passed ? "pending_regression" : "fixing",
+      );
+    },
+  );
+
+  it("marks llm_not_configured when the regression provider is missing", async () => {
+    const connectorId = await createConnector();
+    const caseId = await seedCase(
+      "pending_regression",
+      tenantId,
+      "人工 badcase",
+    );
+    const runId = await seedRun(caseId);
+    await seedSnapshot({
+      caseId,
+      connectorId,
+      query: "人工 badcase",
+      items: manyItems(3),
+    });
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse(manyItems(4)),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    expect(await runOf(runId)).toMatchObject({
+      status: "error",
+      reason: "llm_not_configured",
+    });
+    const [caseRow] = await db.select().from(cases).where(eq(cases.id, caseId));
+    expect(caseRow?.status).toBe("pending_regression");
+  });
+
+  it("marks llm_bad_response without moving the case", async () => {
+    const connectorId = await createConnector();
+    await createPatrolProvider(tenantId, "regression");
+    const caseId = await seedCase(
+      "pending_regression",
+      tenantId,
+      "人工 badcase",
+    );
+    const runId = await seedRun(caseId);
+    await seedSnapshot({
+      caseId,
+      connectorId,
+      query: "人工 badcase",
+      items: manyItems(3),
+    });
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse(manyItems(4)),
+      chat: () => chatContent('{"passed":"yes"}'),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    expect(await runOf(runId)).toMatchObject({
+      status: "error",
+      reason: "llm_bad_response",
+    });
+    const [caseRow] = await db.select().from(cases).where(eq(cases.id, caseId));
+    expect(caseRow?.status).toBe("pending_regression");
+  });
+
+  it("degrades an unjudgeable rule replay to llm_diff", async () => {
+    const connectorId = await createConnector();
+    await createPatrolProvider(tenantId, "regression");
+    const caseId = await seedCase();
+    const runId = await seedRun(caseId);
+    const baseline = await seedSnapshot({
+      caseId,
+      connectorId,
+      items: manyItems(3),
+    });
+    await seedHit({
+      caseId,
+      rule: "result_count_drop",
+      snapshotId: baseline,
+      ruleConfig: null,
+    });
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse(manyItems(3)),
+      chat: () => regressionChat(),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    const run = await runOf(runId);
+    expect(run).toMatchObject({
+      status: "passed",
+      verdictMethod: "llm_diff",
+    });
+    expect(JSON.parse(run?.verdict ?? "null")).toMatchObject({
+      method: "llm_diff",
+      passed: true,
+      degraded: true,
+      degradedReason: "missing_config",
+    });
   });
 });
 

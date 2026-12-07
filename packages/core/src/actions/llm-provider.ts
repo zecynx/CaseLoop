@@ -18,7 +18,7 @@ import {
   type Permission,
 } from "./types";
 
-const LLM_PURPOSES = ["patrol", "attribution", "description"] as const;
+const LLM_PURPOSES = ["patrol", "attribution", "description", "regression"] as const;
 const LLM_PROVIDER_TYPES = ["openai_compat", "workers_ai"] as const;
 
 const adminPermission: Permission = {

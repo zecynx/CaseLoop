@@ -14,11 +14,18 @@ import {
   regressionRuns,
   searchConnectors,
   snapshots,
+  type LlmPurpose,
 } from "../db/schema";
-import { captureSnapshotCore, parseItems } from "../domain/capture";
+import {
+  captureSnapshotCore,
+  parseDiffSummary,
+  parseItems,
+  type SnapshotDto,
+} from "../domain/capture";
 import {
   judgeRelevance,
   LlmError,
+  proposeRegressionVerdict,
   type LlmProviderConfig,
 } from "../domain/llm";
 import {
@@ -86,12 +93,13 @@ async function markError(
  * expects. Same semantics as the patrol consumer: missing provider is a
  * configuration failure, never a silent pass.
  */
-async function resolvePatrolProvider(
+async function resolveProvider(
   db: Database,
   services: ActionServices,
   tenantId: string,
+  purpose: LlmPurpose,
 ): Promise<LlmProviderConfig | null> {
-  const row = await findLlmProvider(db, tenantId, "patrol");
+  const row = await findLlmProvider(db, tenantId, purpose);
   if (row === undefined) return null;
 
   let apiKey: string | null = null;
@@ -104,7 +112,7 @@ async function resolvePatrolProvider(
     } catch {
       throw new LlmError(
         "llm_not_configured",
-        "patrol provider credential is unusable",
+        `${purpose} provider credential is unusable`,
       );
     }
     if (key === null) {
@@ -118,7 +126,7 @@ async function resolvePatrolProvider(
     } catch {
       throw new LlmError(
         "llm_not_configured",
-        "patrol provider credential could not be decrypted",
+        `${purpose} provider credential could not be decrypted`,
       );
     }
   }
@@ -264,6 +272,7 @@ async function finishRun(
   runId: string,
   input: {
     status: "passed" | "failed";
+    verdictMethod: "rule_replay" | "llm_diff";
     verdict: Record<string, unknown>;
     baselineSnapshotId: string | null;
     candidateSnapshotId: string;
@@ -273,7 +282,7 @@ async function finishRun(
     .update(regressionRuns)
     .set({
       status: input.status,
-      verdictMethod: "rule_replay",
+      verdictMethod: input.verdictMethod,
       baselineSnapshotId: input.baselineSnapshotId,
       candidateSnapshotId: input.candidateSnapshotId,
       verdict: JSON.stringify(input.verdict),
@@ -310,59 +319,140 @@ async function autoReturnToFixing(
   }
 }
 
+interface LlmDiffOptions {
+  baseline?: typeof snapshots.$inferSelect | null;
+  candidate?: SnapshotDto | null;
+  degradedReason?: string;
+}
+
+function llmSnapshotInput(items: NormalizedItem[], diffSummary: unknown) {
+  return {
+    items: items.slice(0, 5).map((item) => ({
+      title: item.title ?? "",
+      category: item.category ?? "",
+    })),
+    diffSummary,
+  };
+}
+
 /**
- * T4 fallback for llm_diff and for rule replays without a usable frozen
- * config. T5 replaces the placeholder error with the actual LLM verdict; the
- * baseline resolution and candidate capture are already final here.
+ * Judge a before/after snapshot pair with the regression-purpose provider.
+ * Used for cases without patrol evidence and for rule replays whose frozen
+ * config or baseline cannot be reconstructed (degraded verdict).
  */
-async function handleLlmDiff(
+async function runLlmDiff(
   deps: RegressionConsumerDeps,
   tenantId: string,
-  caseId: string,
+  caseRow: typeof cases.$inferSelect,
   runId: string,
+  options: LlmDiffOptions = {},
 ): Promise<void> {
-  const { db, fetchFn } = deps;
-  const baseline = await latestCaseSnapshot(db, tenantId, caseId);
-  if (baseline === undefined) {
-    await markError(db, tenantId, caseId, runId, "no_baseline");
+  const { db, services, fetchFn } = deps;
+
+  const baseline =
+    options.baseline ?? (await latestCaseSnapshot(db, tenantId, caseRow.id));
+  if (baseline === undefined || baseline === null) {
+    await markError(db, tenantId, caseRow.id, runId, "no_baseline");
     return;
   }
 
-  const connectorId = await chooseConnector(db, tenantId, [
-    baseline.connectorId,
-  ]);
-  if (connectorId === null) {
-    await markError(db, tenantId, caseId, runId, "no_connector");
-    return;
+  let candidate = options.candidate ?? null;
+  if (candidate === null) {
+    const connectorId = await chooseConnector(db, tenantId, [
+      baseline.connectorId,
+    ]);
+    if (connectorId === null) {
+      await markError(db, tenantId, caseRow.id, runId, "no_connector");
+      return;
+    }
+    try {
+      candidate = await captureSnapshotCore(
+        { db, services, fetchFn },
+        {
+          tenantId,
+          connectorId,
+          query: caseRow.query,
+          caseId: caseRow.id,
+          trigger: "regression",
+        },
+      );
+    } catch {
+      await markError(db, tenantId, caseRow.id, runId, "capture_failed");
+      return;
+    }
   }
 
-  const [caseRow] = await db
-    .select()
-    .from(cases)
-    .where(and(eq(cases.tenantId, tenantId), eq(cases.id, caseId)))
-    .limit(1);
-  if (caseRow === undefined) {
-    await markError(db, tenantId, caseId, runId, "case_moved");
-    return;
-  }
-
+  let provider: LlmProviderConfig | null;
   try {
-    await captureSnapshotCore(
-      { db, services: deps.services, fetchFn },
+    provider = await resolveProvider(db, services, tenantId, "regression");
+  } catch (error) {
+    if (error instanceof LlmError) {
+      await markError(db, tenantId, caseRow.id, runId, error.code);
+      return;
+    }
+    throw error;
+  }
+  if (provider === null) {
+    await markError(db, tenantId, caseRow.id, runId, "llm_not_configured");
+    return;
+  }
+
+  let verdict;
+  try {
+    verdict = await proposeRegressionVerdict(
+      { fetchFn, ai: services.ai },
+      provider,
       {
-        tenantId,
-        connectorId,
         query: caseRow.query,
-        caseId,
-        trigger: "regression",
+        description: caseRow.description,
+        severity: caseRow.severity,
+        before: llmSnapshotInput(
+          parseItems(baseline.items),
+          parseDiffSummary(baseline.diffSummary),
+        ),
+        after: llmSnapshotInput(candidate.items, candidate.diffSummary),
       },
     );
-  } catch {
-    await markError(db, tenantId, caseId, runId, "capture_failed");
-    return;
+  } catch (error) {
+    if (error instanceof LlmError) {
+      await markError(db, tenantId, caseRow.id, runId, error.code);
+      return;
+    }
+    throw error;
   }
 
-  await markError(db, tenantId, caseId, runId, "llm_not_configured");
+  const payload: Record<string, unknown> = {
+    method: "llm_diff",
+    passed: verdict.passed,
+    confidence: verdict.confidence,
+    reasoning: verdict.reasoning,
+    baselineSnapshotId: baseline.id,
+    candidateSnapshotId: candidate.id,
+    ...(options.degradedReason === undefined
+      ? {}
+      : { degraded: true, degradedReason: options.degradedReason }),
+  };
+
+  await finishRun(db, runId, {
+    status: verdict.passed ? "passed" : "failed",
+    verdictMethod: "llm_diff",
+    verdict: payload,
+    baselineSnapshotId: baseline.id,
+    candidateSnapshotId: candidate.id,
+  });
+
+  await writeEvidence(
+    db,
+    tenantId,
+    caseRow.id,
+    verdict.passed
+      ? { type: "regression_passed", runId, method: "llm_diff" }
+      : { type: "regression_failed", runId, verdict: payload },
+  );
+
+  if (!verdict.passed) {
+    await autoReturnToFixing(deps, tenantId, caseRow.id, runId);
+  }
 }
 
 async function processRuleReplay(
@@ -422,7 +512,10 @@ async function processRuleReplay(
     configDrift = true;
   }
   if (config === null) {
-    await handleLlmDiff(deps, tenantId, caseRow.id, runId);
+    await runLlmDiff(deps, tenantId, caseRow, runId, {
+      baseline,
+      degradedReason: "missing_config",
+    });
     return;
   }
 
@@ -461,9 +554,11 @@ async function processRuleReplay(
     candidate.items,
   );
   if (replayable.length === 0) {
-    // T5 upgrades this placeholder to a real llm_diff verdict using the
-    // candidate snapshot captured above.
-    await markError(db, tenantId, caseRow.id, runId, "llm_not_configured");
+    await runLlmDiff(deps, tenantId, caseRow, runId, {
+      baseline,
+      candidate,
+      degradedReason: "unjudgeable_rules",
+    });
     return;
   }
 
@@ -485,7 +580,7 @@ async function processRuleReplay(
   ) {
     let provider: LlmProviderConfig | null;
     try {
-      provider = await resolvePatrolProvider(db, services, tenantId);
+      provider = await resolveProvider(db, services, tenantId, "patrol");
     } catch (error) {
       if (error instanceof LlmError) {
         await markError(db, tenantId, caseRow.id, runId, error.code);
@@ -540,6 +635,7 @@ async function processRuleReplay(
 
   await finishRun(db, runId, {
     status: failed ? "failed" : "passed",
+    verdictMethod: "rule_replay",
     verdict,
     baselineSnapshotId: baseline?.id ?? null,
     candidateSnapshotId: candidate.id,
@@ -630,7 +726,7 @@ export async function processRegressionMessage(
       .limit(1);
 
     if (latestHit === undefined) {
-      await handleLlmDiff(deps, message.tenantId, caseRow.id, run.id);
+      await runLlmDiff(deps, message.tenantId, caseRow, run.id);
       return;
     }
 
