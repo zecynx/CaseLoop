@@ -52,6 +52,11 @@ import {
   runRegressionAction,
 } from "./regression";
 import {
+  deleteQjIntegrationAction,
+  getQjIntegrationAction,
+  setQjIntegrationAction,
+} from "./qj-integration";
+import {
   captureSnapshotAction,
   getSnapshotAction,
   listSnapshotsAction,
@@ -110,6 +115,9 @@ registerAction(getPlaybookAction);
 registerAction(updatePlaybookAction);
 registerAction(runRegressionAction);
 registerAction(listRegressionRunsAction);
+registerAction(setQjIntegrationAction);
+registerAction(getQjIntegrationAction);
+registerAction(deleteQjIntegrationAction);
 
 export * from "./types";
 export * from "./registry";
