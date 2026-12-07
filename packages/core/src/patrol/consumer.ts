@@ -362,6 +362,12 @@ export async function processPatrolMessage(
           rule: hit.rule,
           detail: JSON.stringify(hit.detail),
           caseId: null,
+          snapshotId: snapshot.id,
+          ruleConfig: JSON.stringify({
+            ruleConfig,
+            llmThreshold: task.llmThreshold,
+            sampleSize: task.sampleSize,
+          }),
           createdAt: hitCreatedAt,
         })),
       );

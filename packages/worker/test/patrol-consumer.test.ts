@@ -371,6 +371,12 @@ describe("patrol consumer", () => {
     });
     expect(JSON.parse(hits[0]?.detail ?? "null")).toBe("结果数为 0");
     expect(hits[0]?.caseId).toEqual(expect.any(String));
+    expect(hits[0]?.snapshotId).toBe(snapshot?.id);
+    expect(JSON.parse(hits[0]?.ruleConfig ?? "null")).toEqual({
+      ruleConfig: { zeroResults: true },
+      llmThreshold: 2,
+      sampleSize: 10,
+    });
 
     const [caseRow] = await db
       .select()
