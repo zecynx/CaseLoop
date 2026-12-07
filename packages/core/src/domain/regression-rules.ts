@@ -40,6 +40,18 @@ function parseRuleConfig(value: unknown): PatrolRuleConfig | null {
   return config;
 }
 
+/** Lenient parser for the task's *current* config (drift fallback). */
+export function parseTaskRuleConfig(raw: string | null): PatrolRuleConfig {
+  if (raw === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return {};
+    return parseRuleConfig(parsed) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Decode the frozen `patrol_hits.rule_config` payload. A missing or corrupt
  * payload returns null so the caller can fall back to the task's current
