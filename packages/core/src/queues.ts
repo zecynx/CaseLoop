@@ -15,3 +15,15 @@ export interface AttributionQueueMessage {
   caseId: string;
   tenantId: string;
 }
+
+/**
+ * Body of the CASE_REGRESSION queue message produced on pending_regression.
+ * A `qjPoll` message is the delayed self-requeue used to poll QueryJudge.
+ */
+export interface RegressionQueueMessage {
+  caseId: string;
+  tenantId: string;
+  runId?: string;
+  qjPoll?: boolean;
+  qjPollAttempts?: number;
+}

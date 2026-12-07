@@ -2,6 +2,7 @@ import type {
   AttributionQueueMessage,
   EnrichQueueMessage,
   PatrolQueueMessage,
+  RegressionQueueMessage,
 } from "../queues";
 
 /** The subset of a KV namespace the session layer needs. */
@@ -43,5 +44,6 @@ export interface ActionServices {
   enrichQueue?: JobQueue<EnrichQueueMessage>;
   patrolQueue?: JobQueue<PatrolQueueMessage>;
   attributionQueue?: JobQueue<AttributionQueueMessage>;
+  regressionQueue?: JobQueue<RegressionQueueMessage>;
   ai?: AiRunner;
 }

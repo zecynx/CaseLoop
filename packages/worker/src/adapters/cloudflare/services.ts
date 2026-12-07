@@ -2,6 +2,7 @@ import type {
   AttributionQueueMessage,
   EnrichQueueMessage,
   PatrolQueueMessage,
+  RegressionQueueMessage,
 } from "@caseloop/core/queues";
 import type {
   ActionServices,
@@ -27,6 +28,8 @@ interface BindingRecord {
   CASE_PATROL?: JobQueue<PatrolQueueMessage>;
   attributionQueue?: JobQueue<AttributionQueueMessage>;
   CASE_ATTRIBUTION?: JobQueue<AttributionQueueMessage>;
+  regressionQueue?: JobQueue<RegressionQueueMessage>;
+  CASE_REGRESSION?: JobQueue<RegressionQueueMessage>;
   ai?: AiRunner;
   AI?: AiRunner;
 }
@@ -56,6 +59,11 @@ export function actionServices(
     record.attributionQueue ?? record.CASE_ATTRIBUTION;
   if (attributionQueue !== undefined) {
     services.attributionQueue = attributionQueue;
+  }
+
+  const regressionQueue = record.regressionQueue ?? record.CASE_REGRESSION;
+  if (regressionQueue !== undefined) {
+    services.regressionQueue = regressionQueue;
   }
 
   const ai = record.ai ?? record.AI;

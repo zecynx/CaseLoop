@@ -2,12 +2,14 @@ import type {
   AttributionQueueMessage,
   EnrichQueueMessage,
   PatrolQueueMessage,
+  RegressionQueueMessage,
 } from "@caseloop/core/queues";
 
 export type {
   AttributionQueueMessage,
   EnrichQueueMessage,
   PatrolQueueMessage,
+  RegressionQueueMessage,
 } from "@caseloop/core/queues";
 
 export interface Env {
@@ -22,6 +24,8 @@ export interface Env {
   CASE_PATROL?: Queue<PatrolQueueMessage>;
   /** Queue produced on triage and consumed by the attribution agent. */
   CASE_ATTRIBUTION?: Queue<AttributionQueueMessage>;
+  /** Queue produced on pending_regression and consumed by the regression agent. */
+  CASE_REGRESSION?: Queue<RegressionQueueMessage>;
   /** Workers AI binding for LLM judging; rules run without it. */
   AI?: Ai;
   /**

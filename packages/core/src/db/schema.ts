@@ -325,6 +325,9 @@ export const patrolHits = sqliteTable(
     rule: text("rule").notNull(),
     detail: text("detail").notNull(), // JSON
     caseId: text("case_id"), // null = trust confirm 时未开 case
+    // M6: 命中现场冻结。存量行为 null。
+    snapshotId: text("snapshot_id"),
+    ruleConfig: text("rule_config"), // JSON {ruleConfig, llmThreshold, sampleSize}
     createdAt: createdAt(),
   },
   (t) => [index("patrol_hits_tenant_created_idx").on(t.tenantId, t.createdAt)],
@@ -345,6 +348,48 @@ export const playbooks = sqliteTable(
   },
   (t) => [index("playbooks_tenant_idx").on(t.tenantId)],
 );
+
+export type RegressionRunStatus = "running" | "passed" | "failed" | "error";
+export type RegressionVerdictMethod = "rule_replay" | "llm_diff";
+export type RegressionQjStatus = "pending" | "done" | "failed";
+
+export const regressionRuns = sqliteTable(
+  "regression_runs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    caseId: text("case_id").notNull(),
+    status: text("status", {
+      enum: ["running", "passed", "failed", "error"],
+    }).notNull(),
+    verdictMethod: text("verdict_method", {
+      enum: ["rule_replay", "llm_diff"],
+    }),
+    baselineSnapshotId: text("baseline_snapshot_id"),
+    candidateSnapshotId: text("candidate_snapshot_id"),
+    verdict: text("verdict"), // JSON，nullable
+    reason: text("reason"), // 基础设施/流程错误原因，nullable
+    qjRoundId: text("qj_round_id"),
+    qjStatus: text("qj_status", {
+      enum: ["pending", "done", "failed"],
+    }),
+    qjMetrics: text("qj_metrics"), // JSON，nullable
+    startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("regression_runs_tenant_case_idx").on(t.tenantId, t.caseId),
+  ],
+);
+
+/** Per-tenant QueryJudge integration; `config` is an enc:v1 encrypted JSON. */
+export const qjIntegrations = sqliteTable("qj_integrations", {
+  tenantId: text("tenant_id").primaryKey(),
+  config: text("config").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 export type AttributionRunStatus = "running" | "completed" | "failed";
 

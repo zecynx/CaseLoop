@@ -49,6 +49,16 @@ queue = "case-attribution"
 max_batch_size = 10
 max_retries = 3
 
+# Regression agent: pending_regression produces, the default export consumes.
+[[queues.producers]]
+binding = "CASE_REGRESSION"
+queue = "case-regression"
+
+[[queues.consumers]]
+queue = "case-regression"
+max_batch_size = 10
+max_retries = 3
+
 # Workers AI binding for patrol relevance judging.
 [ai]
 binding = "AI"
