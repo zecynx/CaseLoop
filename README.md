@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M5）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、4 个新增动作（`attribution.run` / `attribution.list` / `playbook.get` / `playbook.update`；M2 的归因三动作适配新契约），以及 case 详情页的归因卡片与「待归因」过滤。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。动作总数为 49。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 ## 产品定位
 
@@ -47,15 +47,18 @@ Webhook ──────┘                                       ├─ zod �
 - **补全 Agent**：新建 case 时把 `{ caseId, tenantId }` 投递到 `case-enrich` 队列（去重命中既有 case 时不投递），消费者异步重放 query 抓取快照并写回时间线；人类与 Agent 看到的是同一条 case 时间线。
 - **巡检 Agent**：`*/5 * * * *` 的 dispatcher cron 扫描到期 `PatrolTask`，把 `{ taskId, tenantId }` 投递到 `case-patrol` 队列；消费者逐 query 复用快照机制（`trigger: "patrol"`、无 `caseId`）抓取，规则引擎与可选 LLM 判定产生 hits。命中在 trust 允许时经 `patrol.openCase` 开 case（复用 M2 去重规则），否则只保留 hits 等人工确认。
 - **归因 Agent**：`case.transition` 进入 `triaged` 时把 `{ caseId, tenantId }` 投递到 `case-attribution` 队列；消费者复查 case 仍在 `triaged` 后，按租户 playbook 执行内置证据步骤与 `llm_hypothesis`，产出 `proposed` / `proposedBy: "agent"` 的归因提案并写入时间线。提案不改变 case 状态，确认或拒绝由人类动作完成（默认 trust `confirm`）；拒绝后重跑由 `attribution.run` 显式触发，避免自动死循环。
+- **回归 Agent**：`case.transition` 进入 `pending_regression` 时把 `{ caseId, tenantId, runId }` 投递到 `case-regression`。消费者复查 case 仍在待回归后，抓取候选快照：有巡检 hit 的 case 重放原始规则（命中现场冻结在 `patrol_hits.snapshot_id` / `rule_config`），否则用前后快照 diff + `purpose = "regression"` 的 LLM 判定。本地判定落库为 `passed` / `failed` / `error`；`failed` 由系统 actor 自动退回 `fixing`，`passed` 停在待回归等人类 close。
+- **复发检测**：巡检消费者在开 case 前查同租户、同 query 的已关闭 case。同规则（或人工 case 无历史规则）命中 → 系统 actor `closed → reopened`，`recurrenceCount + 1`，本次 hit 回填该 case；不同规则 → 按现有链路新开 case。
+- **QueryJudge 辅助证据**：回归本地判定完成后，若租户配置了 QJ 集成，则建轮、导入候选结果、启动，并用 `delaySeconds=60` 的队列自投递轮询进度；指标写回 `regression_runs.qjMetrics`。QJ 任何故障只把 `qjStatus` 置为 `failed`，不改变本地判定或 case 状态。
 - **规则优先、LLM 可降级**：巡检中 LLM provider 缺失、调用失败或输出不合法只写入 run 的 `stats.llmError`，规则命中与 case 创建照常完成；归因则不同——没有 LLM 就没有假设可产，run 记 `failed` + `llmError`，case 状态不动，不会降级为空提案。
 
 仓库结构：
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 44 个动作、认证原语、连接器、快照/巡检/归因消费者、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
+| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 49 个动作、认证原语、连接器、快照/巡检/归因/回归消费者、QueryJudge 客户端、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
 | `packages/worker` | Cloudflare 适配层：Hono 路由、D1/KV/Queues/AI/ASSETS binding、Argon2 密码哈希、队列与 scheduled 入口；A1 期间保留兼容 shim |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：台账、详情（含归因卡片）、上报、巡检管理、连接器 / LLM Provider / 信任策略 / 令牌设置 |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：台账、详情（含归因与回归卡片）、上报、巡检管理、连接器 / LLM Provider / QueryJudge 集成 / 信任策略 / 令牌设置 |
 | `packages/mcp` | stdio MCP server：从动作注册表生成 `cl_*` 工具 |
 | `docs` | 设计文档与实施计划 |
 
@@ -75,6 +78,7 @@ pnpm --filter worker exec wrangler kv namespace create SESSIONS # → id
 pnpm --filter worker exec wrangler queues create case-enrich    # 补全 Agent 队列
 pnpm --filter worker exec wrangler queues create case-patrol    # 巡检 Agent 队列
 pnpm --filter worker exec wrangler queues create case-attribution # 归因 Agent 队列
+pnpm --filter worker exec wrangler queues create case-regression  # 回归 Agent 队列
 ```
 
 把上一步输出的 id 回填到 `packages/worker/wrangler.toml`（`database_name` 保持与远程资源名一致）：
@@ -91,7 +95,7 @@ id = "<kv namespace id>"
 ```
 
 ```bash
-# 3. 应用本地迁移（D1 schema，包含 M2/M3 的 cases / case_events / attributions / snapshots / search_connectors / trust_policies、M4 的 llm_providers / patrol_*、M5 的 playbooks / attribution_runs（0004），以及 api_tokens.scopes）
+# 3. 应用本地迁移（D1 schema，包含 M2/M3 的 cases / case_events / attributions / snapshots / search_connectors / trust_policies、M4 的 llm_providers / patrol_*、M5 的 playbooks / attribution_runs（0004）、M6 的 regression_runs / qj_integrations 与 patrol_hits 冻结列（0005），以及 api_tokens.scopes）
 pnpm --filter worker exec wrangler d1 migrations apply DB --local
 
 # 4. 配置连接器凭据加密 key（本地 .dev.vars，已被 .gitignore 忽略）
@@ -111,9 +115,9 @@ pnpm --filter worker dev
 pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 ```
 
-`wrangler dev` 会同时模拟 `case-enrich`、`case-patrol` 与 `case-attribution` 队列，补全、巡检与归因消息都由本地消费者异步处理，不需要额外启动进程。cron 在本地不会自动触发：巡检可在 `/patrol` 点「立即运行」（`patrolTask.run`），或用下方「巡检引擎」中的本地 scheduled 调用手动触发 dispatcher。首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
+`wrangler dev` 会同时模拟 `case-enrich`、`case-patrol`、`case-attribution` 与 `case-regression` 队列，补全、巡检、归因与回归消息都由本地消费者异步处理，不需要额外启动进程。cron 在本地不会自动触发：巡检可在 `/patrol` 点「立即运行」（`patrolTask.run`），或用下方「巡检引擎」中的本地 scheduled 调用手动触发 dispatcher。首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
 
-> **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret。M3 新增 `CASE_ENRICH` 队列 binding；M4 新增 `CASE_PATROL` 队列 binding、`AI` binding 与 `*/5 * * * *` cron trigger；M5 新增 `CASE_ATTRIBUTION` 队列 binding。M4/M5 都没有新增 secret（LLM provider 的 apiKey 复用 `CREDENTIAL_KEY` 加密）。
+> **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret。M3 新增 `CASE_ENRICH` 队列 binding；M4 新增 `CASE_PATROL` 队列 binding、`AI` binding 与 `*/5 * * * *` cron trigger；M5 新增 `CASE_ATTRIBUTION` 队列 binding；M6 新增 `CASE_REGRESSION` 队列 binding。M4–M6 都没有新增 secret（LLM provider 的 apiKey 与 QueryJudge token 复用 `CREDENTIAL_KEY` 加密）。
 
 ## Case 台账与状态机
 
@@ -129,7 +133,7 @@ stateDiagram-v2
     attributed --> triaged: 拒绝归因 / 手动回退
     attributed --> fixing
     fixing --> pending_regression
-    pending_regression --> fixing: 回归失败（M6 动作）
+    pending_regression --> fixing: 回归失败（M6 自动）
     pending_regression --> closed
     closed --> reopened: 复发
     reopened --> triaged
@@ -139,6 +143,8 @@ stateDiagram-v2
 - `case.submitAttribution` 只追加归因提案，不改变 case 状态；`case.confirmAttribution` 把 `triaged` 推进到 `attributed`；拒绝已确认的归因（`case.rejectAttribution`）回到 `triaged`，拒绝未确认的竞争提案不改变状态。确认/拒绝归因的 `trustDefault` 为 `confirm`，默认必须由人类执行。
 - 归因类目固定为：`分词`、`同义词`、`召回`、`排序`、`数据`、`前端`、`其他`。
 - M5 起 `case.transition` 进入 `triaged` 会自动投递归因任务（`new → triaged`、`reopened → triaged` 与手动回退 `attributed → triaged`）；任何进入 `triaged` 的迁移都会清空 `currentAttributionId`（旧归因保留为历史），`attribution.run` 手动重跑仅限 `triaged`。`case.get` 额外返回 `pendingAttribution`（最新 proposed）与 `latestAttributionRun`（最近一次 run 摘要）。
+- M6 起 `case.transition` 进入 `pending_regression` 会自动创建 `regression_runs` 行并投递 `case-regression`；`regression.run` 可在待回归状态手动重跑。回归 `failed` 时消费者以系统 actor 自动退回 `fixing`，`passed` 停在待回归等人类 close（close 的 trust 默认仍是 `confirm`）。`case.get` 额外返回 `latestRegressionRun` 摘要，完整 run 用 `regression.list` 读取。
+- M6 的巡检复发检测：同租户同 query 的已关闭 case 被同规则（人工 case 无历史规则时直接视为同类）再次命中 → 自动 `reopened` 并 `recurrenceCount + 1`；不同规则仍按现有 dedupe/新开逻辑处理，不改人工上报已关闭 case 的语义。
 - 每次状态迁移都写入 `case_events` 时间线（`transition` / `attribution` / `evidence` / `snapshot` / `note`）；`case.get` 返回时间线与当前归因，详情页据此渲染。
 - **去重**：同租户内 query 完全相同且存在未关闭 case（`status != closed`，`reopened` 算未关闭）时，`case.create` 不新建，返回既有 case 并附带 `deduped: true`，同时在其时间线追加一条 `evidence` 事件。
 - `case.list` 支持按 `status` / `source` / `severity` 过滤，并使用与审计日志一致的游标分页（`nextCursor`）。
@@ -242,7 +248,7 @@ M4 把「主动巡检」接入同一个 case 模型：定时对分层 query 池�
 - 队列 `case-patrol`：producer binding `CASE_PATROL`，consumer `max_batch_size = 10`、`max_retries = 3`。dispatcher 和 `patrolTask.run` 投递相同的 `{ taskId, tenantId }` 消息。
 - 消费者对不存在/已删除的任务 ack 跳过且不写 run；**不复查 `enabled`**——cron 的 enabled 过滤在 dispatcher，手动 run 是显式人类意图，必须执行。
 - 每条消息创建一条 `patrol_runs`（`running` → `completed` / `failed`），完成后更新任务 `lastRunAt`。单 query 的抓取/映射错误被隔离并计入 `stats.errors`；意外错误把 run 标记 `failed` 并让队列按 `max_retries` 重试。
-- run 统计写入 `patrol_runs.stats`：`{ queries, hits, casesCreated, deduped, errors, llmError?, truncated? }`。M4 没有 run 历史页面或动作，`/patrol` 页面展示最近 `patrol_hits`；排查 run 统计可直接查本地/远程 D1 的 `patrol_runs`。
+- run 统计写入 `patrol_runs.stats`：`{ queries, hits, casesCreated, deduped, reopened, errors, llmError?, truncated? }`。M4 没有 run 历史页面或动作，`/patrol` 页面展示最近 `patrol_hits`；排查 run 统计可直接查本地/远程 D1 的 `patrol_runs`。
 
 本地手动触发 dispatcher（`wrangler dev` 不自动跑 cron）：
 
@@ -271,6 +277,7 @@ curl -X POST "http://localhost:8787/cdn-cgi/local/explorer/api/local/scheduled?w
   - `auto`：调用 `patrol.openCase`（case `source = "patrol"`），复用 `case.create` 的去重——同 query 存在未关闭 case 时不新建，只在既有 case 追加 `evidence { patrol: true, hits, snapshotId }`；新 case 照常投递 `case-enrich` 补全。写入后把本 query 的 hits 回填 `caseId`。
   - `confirm`：**只保留 hits，`caseId` 保持 `null`，不创建 case**；`/patrol` 页面显示「待人工确认」。
 - `patrol.openCase` 的 `trustDefault` 是 `auto`，可在 `/admin/trust` 改成 `confirm`。`dispatchAction` 的 trust 检查只针对 token actor；队列消费者是系统 Actor，必须在调用 `patrol.openCase` 前自行 `resolveTrust`——这是有意设计，不是权限旁路。
+- M6 的复发 reopen 分支在 trust 检查之前执行：已关闭 case 的同类命中是「复发标记」而不是「是否新建 case」的确认题，因此不受 `patrol.openCase` 的 `confirm` 影响；若系统迁移因竞态失败，消费者回退到现有开/去重路径，避免丢 hit。
 - 命中 case 的 severity：含 `llm_low_relevance` 为 `high`，否则 `medium`。描述优先用 LLM 生成；LLM 不可用时回退为「query：命中详情」模板。
 
 ### LLM 判定与降级
@@ -288,12 +295,12 @@ curl -X POST "http://localhost:8787/cdn-cgi/local/explorer/api/local/scheduled?w
 
 ## LLM Provider 配置（M4）
 
-`llm_providers` 是租户级实体，按用途配置。M4 消费 `purpose = "patrol"`，M5 消费 `purpose = "attribution"`；`description` 仍预留给后续描述链路。每类用途各取该租户最早创建的 enabled provider。
+`llm_providers` 是租户级实体，按用途配置。M4 消费 `purpose = "patrol"`，M5 消费 `purpose = "attribution"`，M6 的 LLM diff 消费 `purpose = "regression"`；`description` 仍预留给后续描述链路。每类用途各取该租户最早创建的 enabled provider。
 
 | 字段 | 说明 |
 | --- | --- |
 | `name` | 展示名 |
-| `purpose` | `patrol` / `attribution` / `description`；消费者按用途选最早的 enabled 行 |
+| `purpose` | `patrol` / `attribution` / `description` / `regression`；消费者按用途选最早的 enabled 行 |
 | `type` | `openai_compat` 或 `workers_ai` |
 | `baseUrl` | `openai_compat` 必填；请求 `POST {baseUrl}/chat/completions`（自动去掉尾部 `/`） |
 | `model` | 模型名；`workers_ai` 填 Workers AI 模型（如 `@cf/...`） |
@@ -412,16 +419,16 @@ pnpm --filter ./packages/mcp build
 }
 ```
 
-- MCP server 启动时读取 `GET /api/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线，例如 `cl_case_list`、`cl_snapshot_capture`。M5 共 44 个工具（M4 的 40 个 + `attribution.run` / `attribution.list` / `playbook.get` / `playbook.update`；M2 的归因三动作在 M5 原地适配）。外部 Agent 可以拉取待归因列表、跑归因、确认/拒绝，规格 :89 的「远程操作员」场景在 M5 完整成立。
+- MCP server 启动时读取 `GET /api/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线，例如 `cl_case_list`、`cl_snapshot_capture`。M6 共 49 个工具（M5 的 44 个 + `regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）。外部 Agent 可以拉取待归因列表、跑归因/回归、确认/拒绝，规格 :89 的「远程操作员」场景在 M5 起成立。
 - MCP 使用 Bearer token，因此同样受 token scopes 与 trust 策略约束：token 没有对应 scope → `403 token_scope_denied`；调用默认 `confirm` 的动作 → `403 trust_requires_human`。需要 Agent 执行 confirm 类动作时，由管理员在 `/admin/trust` 把该动作改为 `auto`。
 - 注意：`cl_token_create` / `cl_token_list` / `cl_token_revoke` 是 session-only 动作；通过 Bearer API token 调用会返回 `403 session_required`，请在 Web UI 的「访问令牌」页创建/管理 token。
 - 可选 `CASELOOP_TIMEOUT_MS`，默认 `10000`。
 - worker 错误按 M1 envelope 映射为 `error: <code> (HTTP <status>)`；传输超时为 `error: timeout`。token 永远不会出现在错误信息中。
 - 也可以直接在终端运行 `CASELOOP_BASE_URL=... CASELOOP_API_TOKEN=... node packages/mcp/dist/index.js`，它会等待 stdin 上的 MCP JSON-RPC 消息。
 
-## 动作清单（M5）
+## 动作清单（M6）
 
-所有动作都可经 `POST /api/actions/:name` 调用；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 M5 结束时注册的全部动作（共 44 个，含 M1 的令牌/成员、M2 的 case/连接器/快照、M3 的 trust、M4 的巡检与 LLM Provider、M5 的归因与 Playbook 动作）。
+所有动作都可经 `POST /api/actions/:name` 调用；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 M6 结束时注册的全部动作（共 49 个，含 M1 的令牌/成员、M2 的 case/连接器/快照、M3 的 trust、M4 的巡检与 LLM Provider、M5 的归因与 Playbook、M6 的回归与 QueryJudge 集成动作）。
 
 | 领域 | 动作 |
 | --- | --- |
@@ -435,15 +442,18 @@ pnpm --filter ./packages/mcp build
 | 巡检 | `patrol.openCase`、`patrolQuery.create`、`patrolQuery.list`、`patrolQuery.delete`、`patrolTask.create`、`patrolTask.list`、`patrolTask.get`、`patrolTask.update`、`patrolTask.delete`、`patrolTask.run`、`patrolHit.list` |
 | LLM Provider | `llmProvider.create`、`llmProvider.list`、`llmProvider.update`、`llmProvider.delete`、`llmProvider.test` |
 | Playbook | `playbook.get`、`playbook.update` |
+| 回归 | `regression.run`、`regression.list` |
+| QueryJudge | `qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete` |
 
 ## 部署
 
-首次上线时，先创建补全、巡检与归因三个队列，再在 Worker 部署完成后、开始使用连接器之前，写入生产凭据加密 key（不要复用本地 key）：
+首次上线时，先创建补全、巡检、归因与回归四个队列，再在 Worker 部署完成后、开始使用连接器之前，写入生产凭据加密 key（不要复用本地 key）：
 
 ```bash
 pnpm --filter worker exec wrangler queues create case-enrich
 pnpm --filter worker exec wrangler queues create case-patrol
 pnpm --filter worker exec wrangler queues create case-attribution
+pnpm --filter worker exec wrangler queues create case-regression
 pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY
 # 粘贴 64 位 hex 或 44 位 base64 的 32 字节 key
 ```
@@ -462,7 +472,7 @@ pnpm --filter worker run deploy
 2. `pnpm --filter web build` —— 构建前端，产物由 `ASSETS` binding 一并上传；
 3. `wrangler deploy` —— 发布 Worker 与静态资源。
 
-手动执行上述三条命令效果相同。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id、`case-enrich` / `case-patrol` / `case-attribution` 队列已创建，并已 `wrangler login`（CI 中则使用 API token）。`wrangler deploy` 会同时注册 `[triggers] crons = ["23 * * * *", "*/5 * * * *"]`（快照保留 + 巡检 dispatcher）与三个队列的消费者；cron 触发器随 `wrangler deploy` 应用，无需手动创建，但部署账号必须有权注册 trigger。`AI` binding 也在同一次部署中生效（未使用 `workers_ai` provider 时不会被调用）。
+手动执行上述三条命令效果相同。部署前请确认 `packages/worker/wrangler.toml` 中已填入真实的 D1 / KV id、`case-enrich` / `case-patrol` / `case-attribution` / `case-regression` 队列已创建，并已 `wrangler login`（CI 中则使用 API token）。`wrangler deploy` 会同时注册 `[triggers] crons = ["23 * * * *", "*/5 * * * *"]`（快照保留 + 巡检 dispatcher）与四个队列的消费者；cron 触发器随 `wrangler deploy` 应用，无需手动创建，但部署账号必须有权注册 trigger。`AI` binding 也在同一次部署中生效（未使用 `workers_ai` provider 时不会被调用）。
 
 > `CREDENTIAL_KEY` 轮换不会自动重加密既有连接器。轮换后旧 `authConfig` 无法解密，连接器列表/测试会返回 `503 encryption_not_configured`，因此设置页也无法正常加载列表；轮换前应规划好重新录入凭据（或按已有 id 通过 `connector.update` 重新保存），不要在未备份凭据的情况下直接轮换。
 
@@ -475,6 +485,7 @@ pnpm --filter worker run deploy
 | Queue | `CASE_ENRICH` / `case-enrich` | 补全 Agent 消息（`case.create` 生产，消费者异步抓快照） | `wrangler queues create case-enrich` |
 | Queue | `CASE_PATROL` / `case-patrol` | 巡检消息（`*/5` dispatcher 与 `patrolTask.run` 生产） | `wrangler queues create case-patrol` |
 | Queue | `CASE_ATTRIBUTION` / `case-attribution` | 归因消息（`case.transition` 进入 `triaged` 与 `attribution.run` 生产） | `wrangler queues create case-attribution` |
+| Queue | `CASE_REGRESSION` / `case-regression` | 回归消息（`case.transition` 进入 `pending_regression`、`regression.run` 与 QJ 轮询自投递生产） | `wrangler queues create case-regression` |
 | Workers AI | `AI` | `workers_ai` 类型的 LLM provider（可选，未配置时不调用） | `wrangler.toml` 的 `[ai]`，部署时自动生效 |
 | Workers Assets | `ASSETS` | `packages/web/dist` 静态资源 | `wrangler.toml` 已声明，部署时自动上传 |
 | Cron Trigger | `23 * * * *` | 快照保留清理（每分组保留 10 份） | `wrangler.toml` 的 `[triggers]`，部署时自动注册 |
@@ -490,7 +501,7 @@ pnpm --filter worker run deploy
 
 部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行，且只有 `test` / `build-web` 均通过后才会运行。
 
-> 首次带 tag 自动部署前，需先手动创建 `case-enrich`、`case-patrol` 与 `case-attribution` 三个队列（`pnpm --filter worker exec wrangler queues create case-enrich`、`pnpm --filter worker exec wrangler queues create case-patrol`、`pnpm --filter worker exec wrangler queues create case-attribution`）；`deploy.sh` 只做迁移、构建与发布，不会创建队列。cron trigger 与 `AI` binding 由 `wrangler deploy` 应用，不需要手动创建。
+> 首次带 tag 自动部署前，需先手动创建 `case-enrich`、`case-patrol`、`case-attribution` 与 `case-regression` 四个队列（`pnpm --filter worker exec wrangler queues create case-enrich`、`... case-patrol`、`... case-attribution`、`... case-regression`）；`deploy.sh` 只做迁移、构建与发布，不会创建队列。cron trigger 与 `AI` binding 由 `wrangler deploy` 应用，不需要手动创建。
 
 发版示例：
 
@@ -502,7 +513,7 @@ git push origin v0.1.0
 ## 开发与验证
 
 ```bash
-pnpm -r test                                                   # worker + web + mcp 全量测试
+pnpm -r test                                                   # core + worker + web + mcp 全量测试
 pnpm --filter web build                                        # 前端产物
 pnpm --filter ./packages/mcp build                             # MCP 产物 (dist/index.js)
 pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker 打包与 bindings
@@ -530,7 +541,7 @@ pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker �
 
 6. 用 `case.*` scoped token 调 `connector.create` → 应返回 `403 token_scope_denied`；调 `case.list` 应成功。
 7. 用同一 scoped token 对一个已迁移到 `triaged`、已有归因提案的 case 调 `case.confirmAttribution` → 默认应返回 `403 trust_requires_human`。在 `/admin/trust` 把 `case.confirmAttribution` 切到 `auto` 后重试 → 成功并进入 `attributed`；切回 `confirm` 后再次确认会被拒绝。
-8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回动作的默认值与当前覆盖状态（M3 验收时为 24 个，M4 为 40 个，M5 为 44 个）。
+8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回动作的默认值与当前覆盖状态（M3 验收时为 24 个，M4 为 40 个，M5 为 44 个，M6 为 49 个）。
 
 ## 本地端到端走查（M4 验收）
 
@@ -562,6 +573,68 @@ pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker �
 9. 把已归因的 case 依次迁移 `attributed → fixing → pending_regression → closed → reopened → triaged`：`reopened` 时 `currentAttributionId` 还在，进入 `triaged` 后被清空，旧归因保留为历史，并自动重跑产生新提案。
 10. 用 `playbook.get` / `playbook.update` 关闭某个证据步骤（例如 `snapshot_diff`）后重跑：该步骤不再出现在 `attributions.evidence.steps`；禁用 `llm_hypothesis` 会被 `400 invalid_params` 拒绝。
 
+## 回归验证、复发检测与 QueryJudge（M6）
+
+M6 把「验证」与「复发」接进闭环：case 修好后自动重放原始问题，失败自动退回修复；已关闭 case 再次被巡检命中时自动 reopen；可选的 QueryJudge 互通把相关性指标作为辅助证据挂回回归运行。
+
+### 触发、队列与 run 状态
+
+- **自动触发**：`case.transition → pending_regression` 创建一条 `regression_runs`（`status = "running"`）并投递 `{ caseId, tenantId, runId }` 到 `case-regression`（binding `CASE_REGRESSION`，`max_batch_size = 10`、`max_retries = 3`）。binding 缺失或发送失败只记日志，run 行保留，可人工用 `regression.run` 重跑。
+- **手动触发**：`regression.run`（member/admin，`trustDefault = "auto"`）仅允许 `pending_regression` 的 case，新建一条 run 并入队，返回 `{ runId, enqueued }`。
+- **四态**：`running` / `passed` / `failed` / `error`。`failed` = 判定问题仍在；`error` = 没跑成（`case_moved` / `no_connector` / `no_baseline` / `capture_failed` / `llm_*` / `internal`）。
+- **passed** 停在 `pending_regression`，等待人类 close；**failed** 由消费者以系统 actor 自动 `pending_regression → fixing`，写时间线 `regression_failed` 证据与系统审计；意外错误把 run 标 `error` 并抛给队列重试（已完成的 run 不会被降级）。
+
+### 判定（按来源分流）
+
+1. **连接器**：巡检来源优先用最新 hit 的 `patrol_tasks.connectorId`，其次 baseline 快照的连接器，最后租户最早创建的连接器；LLM diff 必须与 baseline 同源（baseline 连接器不存在时才回退租户首个）。找不到连接器 → `error: no_connector`。
+2. **候选快照**：`captureSnapshotCore(trigger = "regression", caseId)` 抓取，失败 → `error: capture_failed`。
+3. **巡检来源（rule_replay）**：以最新 hit 确定 run/query，重放该 run 内全部规则；`zero_results` / `result_count_drop` / `category_concentration` 用 `evaluateRules` 纯函数（baseline 用命中现场快照），`llm_low_relevance` 用 `purpose = "patrol"` 的 provider 对候选前 `sampleSize` 条重新打分，平均分 ≥ 冻结阈值即通过。确定性规则已有命中时不调用 LLM。
+4. **人工来源（llm_diff）**：baseline = case 当前最新快照；`purpose = "regression"` 的 provider 读取 query/描述/严重度 + 前后 top-k 与 diffSummary，输出严格校验的 `{ passed, confidence, reasoning }`。无 provider → `error: llm_not_configured`，不产生空判定。
+5. **降级**：巡检 hit 的冻结配置缺失且 task 已删除，或剩余规则缺少 baseline/threshold 时，改用 llm_diff 并在 verdict 记 `degraded: true` + `degradedReason`（`missing_config` / `unjudgeable_rules`）；baseline 也没有 → `error: no_baseline`。
+
+### 命中现场冻结
+
+`patrol_hits` 在 M6 新增两列：`snapshot_id`（命中时快照）与 `rule_config`（`{ ruleConfig, llmThreshold, sampleSize }` 的 JSON）。消费者写 hit 时冻结；重放优先用冻结值，其次 task 现值（verdict 记 `configDrift: true`）。存量 hit 两列为 null 时，baseline 回退到 case 时间线 `evidence { patrol: true, snapshotId }`；**不使用时间窗启发式**，避免同 connector+query 多任务时拿错基线。
+
+### 复发检测
+
+巡检消费者在开 case 前，按同租户 + query 精确查 `status = "closed"` 的 case（多条取 `updatedAt` 最新）：
+
+- case 有历史 patrol hits：本次任一 `rule` ∈ 历史 rule 集合 → 同类 → `transitionCaseCore(system, caseId, "reopened")`，`recurrenceCount + 1`，写 `{ patrol: true, hits, snapshotId, recurrence: true }` 证据，本次 hit 回填 `caseId`，写 `patrol.reopenCase` 审计，`stats.reopened += 1`。
+- case 无巡检来源（人工/webhook）：query 精确即视为同类 → reopen。
+- 不同规则 → 走现有 `patrol.openCase` 新开 case（closed case 不参与 dedupe）。
+- 该分支发生在 `patrol.openCase` trust 检查之前，不受 `confirm` 影响。
+
+### QueryJudge 互通（可选）
+
+- **配置**：`qj_integrations` 每租户一行，整段 JSON（`baseUrl` / `projectId` / `token` / `judgingMode` / `llmConfigIds`）用 `CREDENTIAL_KEY` AES-256-GCM 加密。`qjsIntegration.set/get/delete` 仅 `tenant_admin`；`get` 只返回 `token: "••••"`，key 缺失或解密失败返回 `503 encryption_not_configured`。`judgingMode`：`human_llm` 恰好 1 个 LLM 配置，`llm_panel` / `llm_cascade` 恰好 2 个且不同。
+- **主路径**：本地 passed/failed 落库后 best-effort 执行 `queries/import` → `rounds`（name `CaseLoop {caseId} {runId}`）→ `import-results`（候选快照 items）→ `start`；`qjRoundId` 与 `qjStatus = "pending"` 写回，并投递 60 秒延迟的 `qjPoll` 消息。
+- **轮询**：`qjProgress` 为 done → 拉 `qjMetrics`，写 `qjStatus = "done"` + `qjMetrics` + 时间线 `qj_metrics`；未完成且 attempts < 30 → 重投（`qjPollAttempts + 1`）；attempts ≥ 30 → `qjStatus = "failed"` + `qj_failed` 证据。QJ 任何故障都 ack，不重试主消息，也不改变 run.status 或 case 状态。
+- **指标**：QJ 默认返回 `overall.ndcg` / `overall.precision` / `overall.mrr`，k 默认 5/10/20；详情页回归卡片展示 NDCG@5/10/20、Precision@5、MRR@10。
+- **旧版限制**：QJ 没有轮次完成 webhook、`round.create` 没有幂等键、`llm_panel`/`llm_cascade` 强制 2 个配置；CaseLoop 侧用轮询与「run 上记录 qjRoundId，失败不重建」规避。
+
+### 动作与 UI
+
+- 新增动作：`regression.run`、`regression.list`、`qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete`（动作总数 49）。
+- 详情页回归卡片：run 状态/判定方式、仍命中的规则与详情、LLM 平均分/阈值/置信度/理由、降级原因、`passed → 等待人工确认关闭`、`failed → 已退回修复`、`error → reason 中文映射`；QJ 区展示 pending/failed/done 与指标。
+- `/admin/qj-integration`：服务地址、项目 ID、token（保存时必须重填）、判定模式、1/2 个 LLM 配置 ID，保存/删除/刷新。
+
+## 本地端到端走查（M6 验收）
+
+按顺序走一遍可以覆盖 M6 的自动回归、失败退回、复发 reopen、冻结现场降级、QueryJudge 成功/失败与详情页卡片（实际命令与输出摘要见 [docs/2026-12-07-m6-walkthrough.md](docs/2026-12-07-m6-walkthrough.md)）：
+
+1. 启动 `pnpm --filter worker dev`（本地 D1/KV/Queue/ASSETS）与一个本地 stub（搜索 / LLM / QJ 同源）；`/setup` 创建首个管理员。本地队列会自动消费 `case-enrich` / `case-patrol` / `case-attribution` / `case-regression`。
+2. 「连接器」页新建 Generic REST 连接器，指向 stub 的 `/search`；`/admin/llm-providers` 分别创建 `purpose = "patrol"` 与 `purpose = "regression"` 的 `openai_compat` provider（指向 stub 的 `/v1/chat/completions`）。
+3. `/patrol` 添加两条同层 query（一条修好后恢复结果、一条持续为空），新建 `zeroResults = true` 的任务并「立即运行」：stub 返回空 → 两个 `source = "patrol"` 的 case，hit 带 `snapshotId` 与冻结 `ruleConfig`。
+4. 把「恢复」case 迁移到 `pending_regression`，stub 切到修复态：几秒后 `latestRegressionRun.status = "passed"`、`verdictMethod = "rule_replay"`、`hits = []`；case 停在待回归，`closed` 仍需人工确认。
+5. 把「持续为空」case 迁移到 `pending_regression`：run `failed`，verdict 记录 `zero_results`，case 自动回到 `fixing`，时间线出现 `regression_failed` 与系统迁移。
+6. 关闭已通过的 case，再以故障态运行同一巡检任务：该 case 自动 `reopened`，`recurrenceCount = 1`，新 hit 回填到它；仍打开的 case 走正常 dedupe，不重复 reopen。
+7. `/admin/qj-integration` 保存 QJ 配置（stub 的 `/qj`）：再跑一次回归，run `qjStatus = "pending"`，约 60 秒后 `qjStatus = "done"` 且 `qjMetrics.overall` 写回；把 baseUrl 改为返回 500 的 stub 路径后重跑，`qjStatus = "failed"` 而 `run.status` 不变。
+8. 用 D1 把某条已有 hit 的 `snapshot_id` / `rule_config` 置空、`task_id` 改成不存在，再迁移到待回归：消费者从时间线 evidence 找 baseline，冻结配置缺失 → `degraded: true` 的 `llm_diff` 结果。
+9. 打开 case 详情页：回归卡片显示状态、规则/LLM 摘要与 QJ 指标；`/admin/qj-integration` 的导航与表单、token 掩码正常。
+
+> 本次走查在无外网环境下用 `openai_compat` stub 完成；`AI` binding 是 remote 模式，走查时用临时 wrangler 配置移除了 `[ai]`，仓库内的正式配置未改。浏览器级检查通过 DOM 文本确认（回归卡片、QJ 指标、设置页），截图受窗口可见性限制未产出。
+
 ## 已知限制
 
 - **重置密码不会吊销已登录会话**：`member.resetPassword` 只更新密码哈希，现有会话最多仍可存活 7 天（会话 TTL）。尚未实现按用户的 session versioning，留待后续里程碑。
@@ -569,15 +642,20 @@ pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker �
 - **补全只选一个连接器**：消费者固定使用租户最早创建的连接器（`ORDER BY createdAt ASC LIMIT 1`），不做多连接器编排。
 - **上报后的快照是异步的**：`/report` 创建成功后立即跳转详情页，补全事件可能在几秒后才出现；无连接器时时间线记录 `enrichment_failed`，不会重试。
 - **Webhook 没有独立 token 类型**：复用 Bearer API token 与 scopes/trust，而不是另建一套 webhook 凭证。
-- **LLM 用途仍有限**：M4 消费者用 `purpose = "patrol"`，M5 消费者用 `purpose = "attribution"`；`description` 仍预留给后续描述链路。
+- **LLM 用途**：M4 消费者用 `purpose = "patrol"`，M5 用 `"attribution"`，M6 的 llm_diff 用 `"regression"`；`description` 仍预留给后续描述链路。
 - **巡检没有 run 历史页/动作**：run 状态与统计写入 `patrol_runs`（含 `llmError`、`truncated`），但 M4 只提供 `patrolHit.list` 与 `/patrol` 的最近命中；run 历史需直接查 D1。
 - **归因只有单 playbook、无真实诊断端点**：v1 一个租户一个默认 playbook，只支持开关内置证据步骤；「换分词重放」「同义词命中查询」等真实诊断端点作为未来步骤类型预留，M5 不实现，也没有 playbook 编辑页面（用 `playbook.get/update` 或 MCP 配置）。
 - **归因必须有 LLM**：没有可用的 `purpose = "attribution"` provider 时 run 直接 failed，不产出空提案；这是有意的确定性语义（见「归因 Agent 与 Playbook」），不是降级为空结果。
 - **没有归因 run 历史动作/页面**：`attribution_runs` 的完整 `steps` 只在 D1；`case.get` 只暴露最近一次 run 的摘要，`attribution.list` 只返回提案行。
 - **手动提案可写在任意状态**：`case.submitAttribution` 不限制 case 状态（用于记录历史判断），但只有 `triaged` case 的提案可以通过 `case.confirmAttribution` 确认。
+- **回归判定不是自动 close**：`passed` 只表示机器验证通过，关闭仍需人类确认（`case.transition → closed` 的 trust 默认 `confirm`）；`failed` 才会自动退回 `fixing`。
+- **回归 run 历史无独立页面**：`regression.list` 返回完整 run（含 verdict/qjMetrics），详情页只展示最新一条；更早的 run 需翻列表或查 D1。
+- **存量 hit 的冻结现场可能缺失**：M6 前的 `patrol_hits` 没有 `snapshot_id` / `rule_config`，只能回退到时间线 evidence 与 task 现值（`configDrift`）；task 已删除且无冻结时降级为 LLM diff，baseline 也没有则 `error: no_baseline`。
+- **QueryJudge 是辅助证据**：v1 不做轮次间 baseline 自动对比、不做指标阈值判定；QJ 没有完成 webhook，只能 60 秒轮询、最多 30 次（约 30 分钟），也不保证 `round.create` 幂等。QJ 故障只影响 `qjStatus`，不影响本地判定。
+- **QJ token 必须重填**：设置页不回显已保存 token，每次保存都要重新输入；`qjsIntegration.get` 只返回掩码。
+- **复发只覆盖巡检通道**：人工/webhook 重复上报已关闭 case 仍新建 case；相似度/embedding 复发匹配不在 v1。
 - **巡检固定取最旧的 100 条 query**：单 run 上限 `PATROL_QUERY_CAP = 100`，超出计入 `stats.truncated`；新 query 可能长期轮不到，需缩小层或拆分任务。快照 20 条上限还会让 `result_count_drop` 对 >20→≤20 的下降失明。
 - **跨层重复 query 不去重**：同一 query 出现在任务选的多个层会重复抓取并占两个 cap 名额；case 去重兜底，但快照/命中会重复。
-- **自动回归验证在后续里程碑**：状态机已包含 `pending_regression → fixing` 的边，`case.transition` 可手动操作；自动回归执行（M6）不在 M4/M5，巡检引擎自 M4 起、归因自 M5 起可用。
 
 ## 与 QueryJudge 的关系
 
@@ -586,7 +664,7 @@ CaseLoop 是 QueryJudge（搜索相关性测评系统，本仓库同一工作区
 - **QueryJudge** 回答「整体相关性好不好」：组织双盲双评、仲裁、LLM 评分员与 NDCG 指标回归，面向离线测评轮次。
 - **CaseLoop** 回答「这几个具体 badcase 修没修好、为什么坏、会不会复发」：面向具体 case 的状态机、归因证据、快照对比与回归验证。
 
-两者共享同一套技术选型与安全模式（pnpm monorepo、Cloudflare Workers + Hono、D1 + Drizzle、KV 会话、多租户行级隔离、AGPL v3）。M6 将提供可选的 QueryJudge 互通：在 CaseLoop 中发起针对某个 query 集的测评，把「修这个没把别的搞坏」的验证交给 QueryJudge；未配置 QueryJudge 实例时自动降级为仅做快照对比。
+两者共享同一套技术选型与安全模式（pnpm monorepo、Cloudflare Workers + Hono、D1 + Drizzle、KV 会话、多租户行级隔离、AGPL v3）。M6 已提供可选的 QueryJudge 互通：在 `/admin/qj-integration` 配置 QJ 项目后，回归运行会额外发起一轮相关性测评并把指标挂回 run；未配置、不可达或轮询超时只影响 `qjStatus`，本地回归判定照常完成。
 
 ## 许可证
 
