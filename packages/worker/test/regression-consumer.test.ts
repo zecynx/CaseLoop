@@ -573,6 +573,151 @@ describe("regression consumer rule replay", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url.startsWith("https://search.example.com")).toBe(true);
   });
+
+  it("degrades instead of passing when a drifted zero_results rule is disabled", async () => {
+    const connectorId = await createConnector();
+    await createPatrolProvider(tenantId, "regression");
+    const taskId = await seedTask({
+      connectorId,
+      ruleConfig: JSON.stringify({ zeroResults: false }),
+    });
+    const caseId = await seedCase();
+    const runId = await seedRun(caseId);
+    const baseline = await seedSnapshot({
+      caseId,
+      connectorId,
+      items: [makeItem("1")],
+    });
+    await seedHit({
+      caseId,
+      taskId,
+      rule: "zero_results",
+      snapshotId: baseline,
+      ruleConfig: null,
+    });
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse([]),
+      chat: () => regressionChat(),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    const run = await runOf(runId);
+    expect(run).toMatchObject({
+      status: "passed",
+      verdictMethod: "llm_diff",
+    });
+    expect(JSON.parse(run?.verdict ?? "null")).toMatchObject({
+      method: "llm_diff",
+      degraded: true,
+      degradedReason: "unjudgeable_rules",
+    });
+  });
+
+  it("degrades category_concentration when fewer than three items are categorized", async () => {
+    const connectorId = await createConnector();
+    await createPatrolProvider(tenantId, "regression");
+    const taskId = await seedTask({ connectorId });
+    const caseId = await seedCase();
+    const runId = await seedRun(caseId);
+    await seedHit({
+      caseId,
+      taskId,
+      rule: "category_concentration",
+      snapshotId: null,
+      ruleConfig: frozen({ categoryConcentrationPct: 70 }),
+    });
+    const candidate = [
+      makeItem("1", "鞋类"),
+      makeItem("2", "鞋类"),
+      { ...makeItem("3"), category: null },
+      { ...makeItem("4"), category: null },
+    ];
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse(candidate),
+      chat: () => regressionChat(),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    const run = await runOf(runId);
+    expect(run).toMatchObject({
+      status: "passed",
+      verdictMethod: "llm_diff",
+    });
+    expect(JSON.parse(run?.verdict ?? "null")).toMatchObject({
+      degraded: true,
+      degradedReason: "unjudgeable_rules",
+    });
+  });
+
+  it("recaptures the degraded candidate with the baseline connector", async () => {
+    const baselineConnector = await createConnector();
+    const taskConnector = await createConnector();
+    await createPatrolProvider(tenantId, "regression");
+    const taskId = await seedTask({
+      connectorId: taskConnector,
+      ruleConfig: JSON.stringify({ zeroResults: false }),
+    });
+    const caseId = await seedCase();
+    const runId = await seedRun(caseId);
+    const baseline = await seedSnapshot({
+      caseId,
+      connectorId: baselineConnector,
+      items: [makeItem("1")],
+    });
+    await seedHit({
+      caseId,
+      taskId,
+      rule: "zero_results",
+      snapshotId: baseline,
+      ruleConfig: null,
+    });
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse([]),
+      chat: () => regressionChat(),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    expect((await runOf(runId))?.verdictMethod).toBe("llm_diff");
+    const regressionSnapshots = await db
+      .select()
+      .from(snapshots)
+      .where(
+        and(
+          eq(snapshots.caseId, caseId),
+          eq(snapshots.trigger, "regression"),
+        ),
+      );
+    expect(
+      regressionSnapshots.map((row) => row.connectorId).sort(),
+    ).toEqual([baselineConnector, taskConnector].sort());
+  });
+
+  it("marks llm_low_relevance replay as error when the patrol provider is missing", async () => {
+    const connectorId = await createConnector();
+    const taskId = await seedTask({ connectorId });
+    const caseId = await seedCase();
+    const runId = await seedRun(caseId);
+    await seedHit({
+      caseId,
+      taskId,
+      rule: "llm_low_relevance",
+      snapshotId: null,
+      ruleConfig: frozen({ zeroResults: false }),
+    });
+    const { fetchFn } = routedFetch({
+      search: () => searchResponse(manyItems(3)),
+    });
+
+    await process(caseId, runId, fetchFn);
+
+    expect(await runOf(runId)).toMatchObject({
+      status: "error",
+      reason: "llm_not_configured",
+    });
+  });
 });
 
 describe("regression consumer llm diff", () => {

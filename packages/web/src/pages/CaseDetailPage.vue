@@ -324,6 +324,10 @@ const regressionDegradedReason = computed<string | null>(() => {
   return typeof reason === "string" ? reason : "";
 });
 
+const regressionConfigDrift = computed(
+  () => regressionVerdict.value.configDrift === true,
+);
+
 const regressionReasoning = computed<string | null>(() => {
   const reasoning = regressionVerdict.value.reasoning;
   return typeof reasoning === "string" && reasoning.trim() !== ""
@@ -1629,6 +1633,9 @@ watch(caseId, () => {
                 reason: regressionReasonLabel(regressionDegradedReason),
               })
             }}
+          </p>
+          <p v-if="regressionConfigDrift" class="case-detail__hint">
+            {{ t("page.caseDetail.regression.configDrift") }}
           </p>
 
           <div v-if="latestRegressionRun.qjStatus" class="regression-qj">

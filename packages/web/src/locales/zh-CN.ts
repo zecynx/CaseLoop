@@ -446,6 +446,7 @@ export default {
         confidence: "判定置信度 {value}%",
         reasoning: "判定理由",
         degraded: "已降级为 LLM 对比：{reason}",
+        configDrift: "命中现场规则配置缺失，本次使用当前任务配置重放，结果可能受配置漂移影响。",
         rules: {
           zero_results: "零结果",
           result_count_drop: "结果数下降",

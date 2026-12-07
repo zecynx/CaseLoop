@@ -260,18 +260,22 @@ function replayableRules(
   return rules.filter((rule) => {
     switch (rule) {
       case "zero_results":
-        return true;
+        return config.ruleConfig.zeroResults !== false;
       case "result_count_drop":
         return (
           baselineItems !== null &&
           baselineItems.length > 0 &&
           config.ruleConfig.resultCountDropPct !== undefined
         );
-      case "category_concentration":
+      case "category_concentration": {
+        const categorized = candidateItems.filter(
+          (item) => item.category !== null && item.category !== "",
+        ).length;
         return (
-          candidateItems.length >= 3 &&
+          categorized >= 3 &&
           config.ruleConfig.categoryConcentrationPct !== undefined
         );
+      }
       case "llm_low_relevance":
         return candidateItems.length > 0;
       default:
@@ -509,6 +513,12 @@ async function runLlmDiff(
   }
 
   let candidate = options.candidate ?? null;
+  if (candidate !== null && candidate.connectorId !== baseline.connectorId) {
+    // llm_diff must compare two snapshots from the same connector. A candidate
+    // captured by the rule-replay connector is re-captured from the baseline's
+    // connector before the LLM sees it.
+    candidate = null;
+  }
   if (candidate === null) {
     const connectorId = await chooseConnector(db, tenantId, [
       baseline.connectorId,
