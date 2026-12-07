@@ -9,6 +9,11 @@ import type {
   AttributionDto,
   AttributionRunSummary,
   AttributionStatus,
+  LatestRegressionRun,
+  RegressionQjStatus,
+  RegressionRunDto,
+  RegressionRunStatus,
+  RegressionVerdictMethod,
 } from "../api/types";
 import { useAuthStore } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
@@ -85,6 +90,7 @@ interface CaseDetail {
   currentAttribution?: AttributionDto;
   pendingAttribution?: AttributionDto;
   latestAttributionRun?: AttributionRunSummary;
+  latestRegressionRun?: LatestRegressionRun;
 }
 
 interface DiffSummary {
@@ -160,6 +166,10 @@ const attributions = ref<AttributionDto[]>([]);
 const attributionsLoading = ref(false);
 const attributionsErrorKey = ref<string | null>(null);
 
+const regressionRuns = ref<RegressionRunDto[]>([]);
+const regressionLoading = ref(false);
+const regressionErrorKey = ref<string | null>(null);
+
 const rejectOpen = ref(false);
 const rejectReason = ref("");
 const rejectSubmitting = ref(false);
@@ -197,6 +207,9 @@ const KNOWN_ERRORS = new Set([
   "mapping_error",
   "invalid_config",
   "invalid_connector_config",
+  "llm_not_configured",
+  "llm_call_failed",
+  "llm_bad_response",
 ]);
 
 // One-shot notices handed over by the report page via ?notice=<code>.
@@ -249,6 +262,154 @@ const canRejectCurrentAttribution = computed(
 const canRunAttribution = computed(
   () => canMutate.value && isTriaged.value,
 );
+
+interface RegressionVerdictHit {
+  rule: string;
+  detail: string;
+}
+
+const latestRegressionRun = computed(
+  () => caseData.value?.latestRegressionRun ?? null,
+);
+const latestRegressionDetail = computed(
+  () => regressionRuns.value[0] ?? null,
+);
+const isPendingRegression = computed(
+  () => caseData.value?.status === "pending_regression",
+);
+const canRunRegression = computed(
+  () => canMutate.value && isPendingRegression.value,
+);
+
+const regressionStatusTone: Record<RegressionRunStatus, Tone> = {
+  running: "accent",
+  passed: "success",
+  failed: "danger",
+  error: "danger",
+};
+
+const regressionVerdict = computed<Record<string, unknown>>(() =>
+  asRecord(latestRegressionDetail.value?.verdict),
+);
+
+const regressionHits = computed<RegressionVerdictHit[]>(() => {
+  const hits = regressionVerdict.value.hits;
+  if (!Array.isArray(hits)) return [];
+  return hits.flatMap((hit) => {
+    const record = asRecord(hit);
+    return typeof record.rule === "string"
+      ? [
+          {
+            rule: record.rule,
+            detail: typeof record.detail === "string" ? record.detail : "",
+          },
+        ]
+      : [];
+  });
+});
+
+const regressionLlmAverage = computed<number | null>(() => {
+  const llm = asRecord(regressionVerdict.value.llm);
+  return typeof llm.average === "number" ? llm.average : null;
+});
+
+const regressionLlmThreshold = computed<number | null>(() => {
+  const llm = asRecord(regressionVerdict.value.llm);
+  return typeof llm.threshold === "number" ? llm.threshold : null;
+});
+
+const regressionDegradedReason = computed<string | null>(() => {
+  if (regressionVerdict.value.degraded !== true) return null;
+  const reason = regressionVerdict.value.degradedReason;
+  return typeof reason === "string" ? reason : "";
+});
+
+const regressionReasoning = computed<string | null>(() => {
+  const reasoning = regressionVerdict.value.reasoning;
+  return typeof reasoning === "string" && reasoning.trim() !== ""
+    ? reasoning
+    : null;
+});
+
+const regressionConfidence = computed<number | null>(() => {
+  const confidence = regressionVerdict.value.confidence;
+  return typeof confidence === "number" ? confidence : null;
+});
+
+const regressionSummaryText = computed<string>(() => {
+  const run = latestRegressionRun.value;
+  if (run === null) return "";
+  if (run.status === "running") {
+    return t("page.caseDetail.regression.summary.running");
+  }
+  if (run.status === "error") {
+    return t("page.caseDetail.regression.summary.error", {
+      reason: regressionReasonLabel(run.reason),
+    });
+  }
+  return t(`page.caseDetail.regression.summary.${run.status}`);
+});
+
+function regressionReasonLabel(reason: string | null): string {
+  const known = new Set([
+    "case_moved",
+    "no_connector",
+    "no_baseline",
+    "capture_failed",
+    "llm_not_configured",
+    "llm_call_failed",
+    "llm_bad_response",
+    "internal",
+    "timeout",
+    "not_configured",
+    "queue_missing",
+    "missing_config",
+    "unjudgeable_rules",
+    "no_candidate_items",
+  ]);
+  return reason !== null && known.has(reason)
+    ? t(`page.caseDetail.regression.reasons.${reason}`)
+    : t("page.caseDetail.regression.reasons.generic");
+}
+
+function regressionMethodLabel(method: RegressionVerdictMethod | null): string {
+  return method === null
+    ? ""
+    : t(`page.caseDetail.regression.methods.${method}`);
+}
+
+function regressionRuleLabel(rule: string): string {
+  const known = new Set([
+    "zero_results",
+    "result_count_drop",
+    "category_concentration",
+    "llm_low_relevance",
+  ]);
+  return known.has(rule)
+    ? t(`page.caseDetail.regression.rules.${rule}`)
+    : rule;
+}
+
+function qjMetricValue(
+  group: "ndcg" | "precision" | "mrr",
+  k: number,
+): string {
+  const metrics = asRecord(latestRegressionDetail.value?.qjMetrics);
+  const overall = asRecord(metrics.overall);
+  const grouped = asRecord(overall[group]);
+  const value = grouped[String(k)];
+  return typeof value === "number" ? value.toFixed(3) : "—";
+}
+
+const qjStatusTone: Record<RegressionQjStatus, Tone> = {
+  pending: "warning",
+  failed: "danger",
+  done: "success",
+};
+
+function qjTone(status: RegressionQjStatus | null): Tone {
+  return status === null ? "neutral" : qjStatusTone[status];
+}
 
 const RUN_ERROR_KEYS = new Set([
   "llm_not_configured",
@@ -599,6 +760,25 @@ async function loadAttributions() {
   }
 }
 
+async function loadRegressionRuns() {
+  const id = caseId.value;
+  if (id === "") return;
+
+  regressionLoading.value = true;
+  regressionErrorKey.value = null;
+  try {
+    regressionRuns.value = await apiAction<RegressionRunDto[]>(
+      "regression.list",
+      { caseId: id },
+    );
+  } catch (error) {
+    regressionErrorKey.value = errorKeyFor(error);
+    regressionRuns.value = [];
+  } finally {
+    regressionLoading.value = false;
+  }
+}
+
 async function runAction(
   key: string,
   action: string,
@@ -606,6 +786,7 @@ async function runAction(
   notice: string,
   reloadSnapshots = false,
   reloadAttributions = false,
+  reloadRegression = false,
 ): Promise<void> {
   if (busy.value !== null) return;
 
@@ -619,6 +800,7 @@ async function runAction(
     await loadDetail(false);
     if (reloadSnapshots) await loadSnapshots();
     if (reloadAttributions) await loadAttributions();
+    if (reloadRegression) await loadRegressionRuns();
     noticeTone.value = "success";
     noticeKey.value = notice;
   } catch (error) {
@@ -635,6 +817,9 @@ function transitionTo(to: CaseStatus) {
     "case.transition",
     { id: caseData.value.id, to },
     "page.caseDetail.notices.transition",
+    false,
+    false,
+    true,
   );
 }
 
@@ -756,6 +941,30 @@ async function runAttribution() {
   }
 }
 
+async function runRegression() {
+  const current = caseData.value;
+  if (current === null || busy.value !== null || !canRunRegression.value) return;
+
+  busy.value = "run-regression";
+  actionErrorKey.value = null;
+  noticeKey.value = null;
+  try {
+    const result = await apiAction<{ runId: string; enqueued: boolean }>(
+      "regression.run",
+      { caseId: current.id },
+    );
+    noticeTone.value = result.enqueued ? "success" : "warning";
+    noticeKey.value = result.enqueued
+      ? "page.caseDetail.regression.notices.enqueued"
+      : "page.caseDetail.regression.notices.notEnqueued";
+    await Promise.all([loadDetail(false), loadRegressionRuns()]);
+  } catch (error) {
+    actionErrorKey.value = errorKeyFor(error);
+  } finally {
+    busy.value = null;
+  }
+}
+
 async function captureSnapshot() {
   const current = caseData.value;
   if (current === null) return;
@@ -797,6 +1006,8 @@ function resetForRoute() {
   busy.value = null;
   attributions.value = [];
   attributionsErrorKey.value = null;
+  regressionRuns.value = [];
+  regressionErrorKey.value = null;
   rejectOpen.value = false;
   rejectReason.value = "";
   rejectErrorKey.value = null;
@@ -833,6 +1044,7 @@ onMounted(() => {
   void loadConnectors();
   void loadSnapshots();
   void loadAttributions();
+  void loadRegressionRuns();
 });
 
 watch(caseId, () => {
@@ -840,6 +1052,7 @@ watch(caseId, () => {
   void loadDetail();
   void loadSnapshots();
   void loadAttributions();
+  void loadRegressionRuns();
 });
 </script>
 
@@ -1338,6 +1551,172 @@ watch(caseId, () => {
         </details>
       </UiCard>
 
+      <UiCard :title="t('page.caseDetail.sections.regression')">
+        <p v-if="regressionErrorKey" class="page-alert" role="alert">
+          {{ t(regressionErrorKey) }}
+        </p>
+
+        <template v-if="latestRegressionRun">
+          <div class="regression-head">
+            <UiBadge :tone="regressionStatusTone[latestRegressionRun.status]">
+              {{
+                t(
+                  `page.caseDetail.regression.status.${latestRegressionRun.status}`,
+                )
+              }}
+            </UiBadge>
+            <span
+              v-if="latestRegressionRun.verdictMethod"
+              class="case-detail__hint"
+            >
+              {{ regressionMethodLabel(latestRegressionRun.verdictMethod) }}
+            </span>
+            <span class="case-detail__hint">
+              {{ formatDate(latestRegressionRun.createdAt) }}
+            </span>
+            <span v-if="regressionLoading" class="case-detail__hint">
+              {{ t("page.caseDetail.regression.loading") }}
+            </span>
+          </div>
+
+          <p class="regression-summary">{{ regressionSummaryText }}</p>
+
+          <div v-if="regressionHits.length > 0" class="regression-verdict">
+            <h3>{{ t("page.caseDetail.regression.hits") }}</h3>
+            <ul class="regression-hit-list">
+              <li v-for="hit in regressionHits" :key="hit.rule">
+                <UiBadge tone="danger">
+                  {{ regressionRuleLabel(hit.rule) }}
+                </UiBadge>
+                <span v-if="hit.detail !== ''" class="case-detail__hint">
+                  {{ hit.detail }}
+                </span>
+              </li>
+            </ul>
+          </div>
+          <p
+            v-else-if="
+              latestRegressionRun.verdictMethod === 'rule_replay' &&
+              latestRegressionRun.status === 'passed'
+            "
+            class="case-detail__hint"
+          >
+            {{ t("page.caseDetail.regression.noHits") }}
+          </p>
+
+          <p v-if="regressionLlmAverage !== null" class="case-detail__hint">
+            {{
+              t("page.caseDetail.regression.llmAverage", {
+                average: regressionLlmAverage.toFixed(2),
+                threshold: regressionLlmThreshold ?? "—",
+              })
+            }}
+          </p>
+          <p v-if="regressionConfidence !== null" class="case-detail__hint">
+            {{
+              t("page.caseDetail.regression.confidence", {
+                value: regressionConfidence,
+              })
+            }}
+          </p>
+          <p v-if="regressionReasoning" class="regression-reasoning">
+            <strong>{{ t("page.caseDetail.regression.reasoning") }}：</strong>
+            {{ regressionReasoning }}
+          </p>
+          <p v-if="regressionDegradedReason !== null" class="case-detail__hint">
+            {{
+              t("page.caseDetail.regression.degraded", {
+                reason: regressionReasonLabel(regressionDegradedReason),
+              })
+            }}
+          </p>
+
+          <div v-if="latestRegressionRun.qjStatus" class="regression-qj">
+            <div class="regression-qj__head">
+              <h3>{{ t("page.caseDetail.regression.qj.title") }}</h3>
+              <UiBadge :tone="qjTone(latestRegressionRun.qjStatus)">
+                {{
+                  t(
+                    `page.caseDetail.regression.qj.status.${latestRegressionRun.qjStatus}`,
+                  )
+                }}
+              </UiBadge>
+            </div>
+            <p
+              v-if="latestRegressionRun.qjStatus === 'pending'"
+              class="case-detail__hint"
+            >
+              {{ t("page.caseDetail.regression.qj.pending") }}
+            </p>
+            <p
+              v-else-if="latestRegressionRun.qjStatus === 'failed'"
+              class="case-detail__hint"
+            >
+              {{ t("page.caseDetail.regression.qj.failed") }}
+            </p>
+            <dl v-else class="regression-metrics">
+              <div>
+                <dt>NDCG@5</dt>
+                <dd>{{ qjMetricValue("ndcg", 5) }}</dd>
+              </div>
+              <div>
+                <dt>NDCG@10</dt>
+                <dd>{{ qjMetricValue("ndcg", 10) }}</dd>
+              </div>
+              <div>
+                <dt>NDCG@20</dt>
+                <dd>{{ qjMetricValue("ndcg", 20) }}</dd>
+              </div>
+              <div>
+                <dt>Precision@5</dt>
+                <dd>{{ qjMetricValue("precision", 5) }}</dd>
+              </div>
+              <div>
+                <dt>MRR@10</dt>
+                <dd>{{ qjMetricValue("mrr", 10) }}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div v-if="canRunRegression" class="attribution-actions">
+            <UiButton
+              variant="secondary"
+              :disabled="busy !== null"
+              @click="runRegression"
+            >
+              {{
+                busy === "run-regression"
+                  ? t("page.caseDetail.regression.running")
+                  : t("page.caseDetail.regression.rerun")
+              }}
+            </UiButton>
+          </div>
+        </template>
+
+        <template v-else>
+          <p class="case-detail__hint">
+            {{
+              isPendingRegression
+                ? t("page.caseDetail.regression.emptyPending")
+                : t("page.caseDetail.regression.emptyOther")
+            }}
+          </p>
+          <div v-if="canRunRegression" class="attribution-actions">
+            <UiButton
+              variant="secondary"
+              :disabled="busy !== null"
+              @click="runRegression"
+            >
+              {{
+                busy === "run-regression"
+                  ? t("page.caseDetail.regression.running")
+                  : t("page.caseDetail.regression.run")
+              }}
+            </UiButton>
+          </div>
+        </template>
+      </UiCard>
+
       <UiCard :title="t('page.caseDetail.sections.snapshots')">
         <template v-if="canMutate">
           <form class="snapshot-capture" @submit.prevent="captureSnapshot">
@@ -1704,6 +2083,86 @@ watch(caseId, () => {
 
 .attribution-run-error {
   margin-bottom: 1rem;
+}
+
+.regression-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.regression-summary {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.regression-verdict {
+  margin-top: 0.85rem;
+}
+
+.regression-verdict h3,
+.regression-qj h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.9rem;
+}
+
+.regression-hit-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.regression-hit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.regression-reasoning {
+  margin: 0.55rem 0 0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.regression-qj {
+  margin-top: 1rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.regression-qj__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.regression-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0.65rem;
+  margin: 0.65rem 0 0;
+}
+
+.regression-metrics dt {
+  color: var(--fg-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.regression-metrics dd {
+  margin: 0.15rem 0 0;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .attribution-evidence {
