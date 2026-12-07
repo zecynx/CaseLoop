@@ -36,6 +36,19 @@ import {
 } from "../domain/regression-rules";
 import type { RegressionQueueMessage } from "../queues";
 import type { ActionServices } from "../runtime/services";
+import {
+  loadQjConfig,
+  qjCreateRound,
+  qjEnsureQuery,
+  qjImportResults,
+  qjMetrics,
+  qjProgress,
+  qjStartRound,
+  QjError,
+} from "../qj/client";
+
+const QJ_POLL_DELAY_SECONDS = 60;
+const QJ_POLL_LIMIT = 30;
 
 export interface RegressionConsumerDeps {
   db: Database;
@@ -319,6 +332,145 @@ async function autoReturnToFixing(
   }
 }
 
+function qjErrorCode(error: unknown): string {
+  return error instanceof QjError ? error.code : "internal";
+}
+
+async function failQj(
+  db: Database,
+  tenantId: string,
+  caseId: string,
+  runId: string,
+  code: string,
+): Promise<void> {
+  await db
+    .update(regressionRuns)
+    .set({ qjStatus: "failed" })
+    .where(eq(regressionRuns.id, runId));
+  await writeEvidence(db, tenantId, caseId, {
+    type: "qj_failed",
+    runId,
+    code,
+  });
+}
+
+/**
+ * Best-effort auxiliary evidence: create a QJ round from the candidate
+ * snapshot, start it, and schedule a delayed self-poll. Any failure lands on
+ * qjStatus and never changes the local verdict or case status.
+ */
+async function startQjTrack(
+  deps: RegressionConsumerDeps,
+  tenantId: string,
+  caseRow: typeof cases.$inferSelect,
+  runId: string,
+  candidate: SnapshotDto,
+): Promise<void> {
+  const { db, services, fetchFn } = deps;
+  const queue = services.regressionQueue;
+  if (queue === undefined) {
+    // Without a poller a round would be orphaned; keep qjStatus null.
+    return;
+  }
+
+  const config = await loadQjConfig(db, services, tenantId);
+  if (config === null) return;
+
+  try {
+    await qjEnsureQuery(config, caseRow.query, fetchFn);
+    const roundId = await qjCreateRound(
+      config,
+      `CaseLoop ${caseRow.id} ${runId}`,
+      fetchFn,
+    );
+    await qjImportResults(
+      config,
+      roundId,
+      candidate.items,
+      caseRow.query,
+      fetchFn,
+    );
+    await qjStartRound(config, roundId, fetchFn);
+
+    await db
+      .update(regressionRuns)
+      .set({ qjRoundId: roundId, qjStatus: "pending" })
+      .where(eq(regressionRuns.id, runId));
+
+    await queue.send(
+      { caseId: caseRow.id, tenantId, runId, qjPoll: true, qjPollAttempts: 1 },
+      { delaySeconds: QJ_POLL_DELAY_SECONDS },
+    );
+  } catch (error) {
+    const code = qjErrorCode(error);
+    console.error("regression: qj track failed", code, error);
+    await failQj(db, tenantId, caseRow.id, runId, code);
+  }
+}
+
+async function processQjPoll(
+  deps: RegressionConsumerDeps,
+  tenantId: string,
+  caseRow: typeof cases.$inferSelect,
+  run: typeof regressionRuns.$inferSelect,
+  message: RegressionQueueMessage,
+): Promise<void> {
+  const { db, services, fetchFn } = deps;
+  if (run.qjStatus !== "pending" || run.qjRoundId === null) return;
+
+  const config = await loadQjConfig(db, services, tenantId);
+  if (config === null) {
+    await failQj(db, tenantId, caseRow.id, run.id, "not_configured");
+    return;
+  }
+
+  try {
+    const progress = await qjProgress(config, run.qjRoundId, fetchFn);
+    if (progress.status === "done") {
+      const metrics = await qjMetrics(config, run.qjRoundId, fetchFn);
+      await db
+        .update(regressionRuns)
+        .set({
+          qjStatus: "done",
+          qjMetrics: metrics === undefined ? null : JSON.stringify(metrics),
+        })
+        .where(eq(regressionRuns.id, run.id));
+      await writeEvidence(db, tenantId, caseRow.id, {
+        type: "qj_metrics",
+        runId: run.id,
+        metrics,
+      });
+      return;
+    }
+
+    const attempts = message.qjPollAttempts ?? 0;
+    if (attempts >= QJ_POLL_LIMIT) {
+      await failQj(db, tenantId, caseRow.id, run.id, "timeout");
+      return;
+    }
+
+    const queue = services.regressionQueue;
+    if (queue === undefined) {
+      await failQj(db, tenantId, caseRow.id, run.id, "queue_missing");
+      return;
+    }
+    await queue.send(
+      {
+        caseId: caseRow.id,
+        tenantId,
+        runId: run.id,
+        qjPoll: true,
+        qjPollAttempts: attempts + 1,
+      },
+      { delaySeconds: QJ_POLL_DELAY_SECONDS },
+    );
+  } catch (error) {
+    const code = qjErrorCode(error);
+    console.error("regression: qj poll failed", code, error);
+    await failQj(db, tenantId, caseRow.id, run.id, code);
+  }
+}
+
 interface LlmDiffOptions {
   baseline?: typeof snapshots.$inferSelect | null;
   candidate?: SnapshotDto | null;
@@ -453,6 +605,8 @@ async function runLlmDiff(
   if (!verdict.passed) {
     await autoReturnToFixing(deps, tenantId, caseRow.id, runId);
   }
+
+  await startQjTrack(deps, tenantId, caseRow, runId, candidate);
 }
 
 async function processRuleReplay(
@@ -653,6 +807,8 @@ async function processRuleReplay(
   if (failed) {
     await autoReturnToFixing(deps, tenantId, caseRow.id, runId);
   }
+
+  await startQjTrack(deps, tenantId, caseRow, runId, candidate);
 }
 
 /**
@@ -696,6 +852,12 @@ export async function processRegressionMessage(
     console.warn(`regression: run ${message.runId} not found; skipped`);
     return;
   }
+
+  if (message.qjPoll === true) {
+    await processQjPoll(deps, message.tenantId, caseRow, run, message);
+    return;
+  }
+
   if (run.status !== "running") {
     // Duplicate/late delivery: the run already reached a terminal state.
     return;
