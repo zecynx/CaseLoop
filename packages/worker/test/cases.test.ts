@@ -134,6 +134,7 @@ describe("case actions", () => {
     const after = await getCase(actor, created.id);
     expect(after.status).toBe("new");
     expect(after.events).toHaveLength(0);
+    expect(after.latestRegressionRun).toBeUndefined();
   });
 
   it("closed → reopened → triaged path works; reopened from non-closed is 409", async () => {

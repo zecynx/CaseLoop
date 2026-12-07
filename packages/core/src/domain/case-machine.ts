@@ -3,12 +3,16 @@ import type {
   CaseSeverity,
   CaseSource,
   CaseStatus,
+  RegressionQjStatus,
+  RegressionRunStatus,
+  RegressionVerdictMethod,
 } from "../db/schema";
 import type {
   attributions,
   attributionRuns,
   caseEvents,
   cases,
+  regressionRuns,
 } from "../db/schema";
 
 /**
@@ -96,7 +100,19 @@ export interface CaseDto {
   pendingAttribution?: AttributionDto;
   /** Most recent attribution-run summary, for the "last failure" hint. */
   latestAttributionRun?: AttributionRunSummary;
+  /** Most recent regression-run summary, for the case detail card. */
+  latestRegressionRun?: RegressionRunSummary;
   deduped?: boolean;
+}
+
+/** Detail read model for the newest regression run. */
+export interface RegressionRunSummary {
+  id: string;
+  status: RegressionRunStatus;
+  verdictMethod: RegressionVerdictMethod | null;
+  reason: string | null;
+  qjStatus: RegressionQjStatus | null;
+  createdAt: Date;
 }
 
 /** Stored JSON columns tolerate legacy/plain-text values, as audit does. */
@@ -149,6 +165,7 @@ export function serializeCase(
   attribution?: typeof attributions.$inferSelect,
   pendingAttribution?: typeof attributions.$inferSelect,
   latestAttributionRun?: typeof attributionRuns.$inferSelect,
+  latestRegressionRun?: typeof regressionRuns.$inferSelect,
 ): CaseDto {
   const dto: CaseDto = {
     id: row.id,
@@ -179,6 +196,16 @@ export function serializeCase(
       status: latestAttributionRun.status,
       llmError: latestAttributionRun.llmError,
       createdAt: latestAttributionRun.createdAt,
+    };
+  }
+  if (latestRegressionRun !== undefined) {
+    dto.latestRegressionRun = {
+      id: latestRegressionRun.id,
+      status: latestRegressionRun.status,
+      verdictMethod: latestRegressionRun.verdictMethod,
+      reason: latestRegressionRun.reason,
+      qjStatus: latestRegressionRun.qjStatus,
+      createdAt: latestRegressionRun.createdAt,
     };
   }
   return dto;

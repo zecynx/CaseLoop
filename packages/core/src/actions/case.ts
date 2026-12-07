@@ -6,6 +6,7 @@ import {
   attributionRuns,
   caseEvents,
   cases,
+  regressionRuns,
   type CaseSeverity,
   type CaseSource,
   type CaseStatus,
@@ -17,6 +18,7 @@ import {
   type CaseDto,
 } from "../domain/case-machine";
 import type { ActionServices } from "../runtime/services";
+import { startRegressionRunCore } from "./regression";
 import {
   ActionError,
   defineAction,
@@ -50,7 +52,7 @@ export const CASE_SEVERITIES = [
   "critical",
 ] as const satisfies readonly CaseSeverity[];
 
-const caseReadPermission: Permission = {
+export const caseReadPermission: Permission = {
   kind: "role",
   roles: ["tenant_admin", "member", "viewer"],
 };
@@ -399,12 +401,25 @@ export const getCaseAction = defineAction<z.infer<typeof getInput>, CaseDto>({
       .orderBy(desc(attributionRuns.createdAt), sql`rowid desc`)
       .limit(1);
 
+    const [latestRegressionRun] = await ctx.db
+      .select()
+      .from(regressionRuns)
+      .where(
+        and(
+          eq(regressionRuns.tenantId, ctx.actor.tenantId),
+          eq(regressionRuns.caseId, row.id),
+        ),
+      )
+      .orderBy(desc(regressionRuns.createdAt), sql`rowid desc`)
+      .limit(1);
+
     return serializeCase(
       row,
       events,
       attribution,
       pendingAttribution,
       latestAttributionRun,
+      latestRegressionRun,
     );
   },
 });
@@ -434,6 +449,84 @@ export async function enqueueAttribution(
   }
 }
 
+/**
+ * Shared by the `case.transition` action and the background agents. The core
+ * never writes the audit entry: callers decide (dispatch for humans, explicit
+ * `writeAuditLog` for system actors).
+ */
+export async function transitionCaseCore(
+  deps: { db: Database; services: ActionServices },
+  actor: Actor,
+  id: string,
+  to: CaseStatus,
+): Promise<CaseDto> {
+  const row = await findCase(deps.db, actor.tenantId, id);
+  if (row === undefined) {
+    throw new ActionError(404, "not_found");
+  }
+
+  try {
+    assertTransition(row.status, to);
+  } catch (error) {
+    if (error instanceof InvalidTransition) {
+      throw new ActionError(409, "invalid_transition");
+    }
+    throw error;
+  }
+
+  // closed → reopened is a recurrence (复发): the bug came back. The
+  // increment rides along with the status update and timeline event.
+  const isRecurrence = row.status === "closed" && to === "reopened";
+  const recurrenceCount = isRecurrence
+    ? row.recurrenceCount + 1
+    : row.recurrenceCount;
+
+  // `triaged ⟺ no current attribution`: entering triaged (from new or
+  // reopened) clears the pinned attribution, which stays in history.
+  const currentAttributionId = to === "triaged" ? null : row.currentAttributionId;
+
+  const now = new Date();
+  await deps.db.unitOfWork((tx) => [
+    tx
+      .update(cases)
+      .set({
+        status: to,
+        ...(to === "triaged" ? { currentAttributionId: null } : {}),
+        ...(isRecurrence ? { recurrenceCount } : {}),
+        updatedAt: now,
+      })
+      .where(eq(cases.id, row.id)),
+    tx.insert(caseEvents).values({
+      id: crypto.randomUUID(),
+      caseId: row.id,
+      ...eventActor(actor),
+      kind: "transition",
+      fromStatus: row.status,
+      toStatus: to,
+      createdAt: now,
+    }),
+  ]);
+
+  // The only automatic attribution trigger: entering triaged. Enqueue
+  // failure never fails the transition the human just made.
+  if (to === "triaged") {
+    await enqueueAttribution(deps.services, row.id, actor.tenantId);
+  }
+
+  // Entering pending_regression is the only automatic regression trigger.
+  if (to === "pending_regression") {
+    await startRegressionRunCore(deps, actor.tenantId, row.id);
+  }
+
+  return serializeCase({
+    ...row,
+    status: to,
+    currentAttributionId,
+    recurrenceCount,
+    updatedAt: now,
+  });
+}
+
 export const transitionCaseAction = defineAction<
   z.infer<typeof transitionInput>,
   CaseDto
@@ -444,67 +537,11 @@ export const transitionCaseAction = defineAction<
   permission: caseWritePermission,
   trustDefault: "auto",
   audit: { entity: "case", entityId: (out) => out.id },
-  handler: async (ctx, input) => {
-    const row = await findCase(ctx.db, ctx.actor.tenantId, input.id);
-    if (row === undefined) {
-      throw new ActionError(404, "not_found");
-    }
-
-    try {
-      assertTransition(row.status, input.to);
-    } catch (error) {
-      if (error instanceof InvalidTransition) {
-        throw new ActionError(409, "invalid_transition");
-      }
-      throw error;
-    }
-
-    // closed → reopened is a recurrence (复发): the bug came back. The
-    // increment rides along with the status update and timeline event.
-    const isRecurrence = row.status === "closed" && input.to === "reopened";
-    const recurrenceCount = isRecurrence
-      ? row.recurrenceCount + 1
-      : row.recurrenceCount;
-
-    // `triaged ⟺ no current attribution`: entering triaged (from new or
-    // reopened) clears the pinned attribution, which stays in history.
-    const currentAttributionId =
-      input.to === "triaged" ? null : row.currentAttributionId;
-
-    const now = new Date();
-    await ctx.db.unitOfWork((tx) => [
-      tx
-        .update(cases)
-        .set({
-          status: input.to,
-          ...(input.to === "triaged" ? { currentAttributionId: null } : {}),
-          ...(isRecurrence ? { recurrenceCount } : {}),
-          updatedAt: now,
-        })
-        .where(eq(cases.id, row.id)),
-      tx.insert(caseEvents).values({
-        id: crypto.randomUUID(),
-        caseId: row.id,
-        ...eventActor(ctx.actor),
-        kind: "transition",
-        fromStatus: row.status,
-        toStatus: input.to,
-        createdAt: now,
-      }),
-    ]);
-
-    // The only automatic attribution trigger: entering triaged. Enqueue
-    // failure never fails the transition the human just made.
-    if (input.to === "triaged") {
-      await enqueueAttribution(ctx.services, row.id, ctx.actor.tenantId);
-    }
-
-    return serializeCase({
-      ...row,
-      status: input.to,
-      currentAttributionId,
-      recurrenceCount,
-      updatedAt: now,
-    });
-  },
+  handler: (ctx, input) =>
+    transitionCaseCore(
+      { db: ctx.db, services: ctx.services },
+      ctx.actor,
+      input.id,
+      input.to,
+    ),
 });

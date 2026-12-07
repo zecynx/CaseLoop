@@ -48,6 +48,10 @@ import {
 } from "./patrol";
 import { getPlaybookAction, updatePlaybookAction } from "./playbook";
 import {
+  listRegressionRunsAction,
+  runRegressionAction,
+} from "./regression";
+import {
   captureSnapshotAction,
   getSnapshotAction,
   listSnapshotsAction,
@@ -104,6 +108,8 @@ registerAction(listTrustAction);
 registerAction(setTrustAction);
 registerAction(getPlaybookAction);
 registerAction(updatePlaybookAction);
+registerAction(runRegressionAction);
+registerAction(listRegressionRunsAction);
 
 export * from "./types";
 export * from "./registry";
