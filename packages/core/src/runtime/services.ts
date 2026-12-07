@@ -1,0 +1,47 @@
+import type {
+  AttributionQueueMessage,
+  EnrichQueueMessage,
+  PatrolQueueMessage,
+} from "../queues";
+
+/** The subset of a KV namespace the session layer needs. */
+export interface SessionStore {
+  get(key: string): Promise<string | null>;
+  put(
+    key: string,
+    value: string,
+    options?: { expirationTtl?: number },
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+/** Password hashing is injected: Argon2/WASM belongs to the runtime adapter. */
+export interface PasswordHasher {
+  hash(password: string): Promise<string>;
+  verify(hash: string, password: string): Promise<boolean>;
+}
+
+/**
+ * Queue producer port. `delaySeconds` is part of the contract from day one:
+ * M6 polls QueryJudge rounds by re-enqueueing delayed messages.
+ */
+export interface JobQueue<T> {
+  send(body: T, options?: { delaySeconds?: number }): Promise<unknown>;
+  sendBatch?(
+    messages: { body: T; delaySeconds?: number }[],
+  ): Promise<unknown>;
+}
+
+/** The subset of Workers AI an action or consumer needs. */
+export interface AiRunner {
+  run(model: string, inputs: Record<string, unknown>): Promise<unknown>;
+}
+
+/** Runtime services injected into actions and queue consumers. */
+export interface ActionServices {
+  credentialKey?: string;
+  enrichQueue?: JobQueue<EnrichQueueMessage>;
+  patrolQueue?: JobQueue<PatrolQueueMessage>;
+  attributionQueue?: JobQueue<AttributionQueueMessage>;
+  ai?: AiRunner;
+}

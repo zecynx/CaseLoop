@@ -53,16 +53,8 @@ export interface ActionDef<I = unknown, O = unknown> {
   handler: (ctx: ActionContext, input: I) => Promise<O>;
 }
 
-export class ActionError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    public issues?: unknown,
-  ) {
-    super(code);
-    this.name = "ActionError";
-  }
-}
+// A1: single ActionError identity between core and worker code.
+export { ActionError } from "@caseloop/core/errors";
 
 export function defineAction<I, O>(def: ActionDef<I, O>): ActionDef<I, O> {
   return def;
