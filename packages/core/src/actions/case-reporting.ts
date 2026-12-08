@@ -1,11 +1,12 @@
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { buildCsv } from "../domain/csv";
 import type {
   CaseSeverity,
   CaseSource,
   CaseStatus,
 } from "../db/schema";
-import { cases } from "../db/schema";
+import { attributions, cases } from "../db/schema";
 import { caseReadPermission } from "./case";
 import { defineAction } from "./types";
 
@@ -49,6 +50,38 @@ function emptyCounts<K extends string>(keys: readonly K[]): Record<K, number> {
 }
 
 const summaryInput = z.object({});
+
+const exportInput = z.object({
+  status: z.enum(CASE_STATUSES).optional(),
+  source: z.enum(CASE_SOURCES).optional(),
+  severity: z.enum(CASE_SEVERITIES).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  maxRows: z.number().int().min(1).max(5000).optional(),
+});
+
+export interface CaseExportOutput {
+  filename: string;
+  contentType: "text/csv; charset=utf-8";
+  content: string;
+  rowCount: number;
+  truncated: boolean;
+}
+
+const EXPORT_COLUMNS = [
+  "id",
+  "query",
+  "title",
+  "description",
+  "source",
+  "status",
+  "severity",
+  "assignee_id",
+  "recurrence_count",
+  "attribution_category",
+  "created_at",
+  "updated_at",
+];
 
 export const caseSummaryAction = defineAction<
   z.infer<typeof summaryInput>,
@@ -124,6 +157,103 @@ export const caseSummaryAction = defineAction<
       byStatus,
       bySeverity,
       bySource,
+    };
+  },
+});
+
+export const caseExportAction = defineAction<
+  z.infer<typeof exportInput>,
+  CaseExportOutput
+>({
+  name: "case.export",
+  description: "Export cases as CSV with optional filters.",
+  input: exportInput,
+  permission: caseReadPermission,
+  trustDefault: "auto",
+  audit: {
+    entity: "case",
+    detail: (out, input) => ({
+      filters: {
+        status: input.status,
+        source: input.source,
+        severity: input.severity,
+        from: input.from?.toISOString(),
+        to: input.to?.toISOString(),
+        maxRows: input.maxRows,
+      },
+      rowCount: out.rowCount,
+      truncated: out.truncated,
+    }),
+  },
+  handler: async (ctx, input) => {
+    const conditions: SQL[] = [eq(cases.tenantId, ctx.actor.tenantId)];
+    if (input.status !== undefined) {
+      conditions.push(eq(cases.status, input.status));
+    }
+    if (input.source !== undefined) {
+      conditions.push(eq(cases.source, input.source));
+    }
+    if (input.severity !== undefined) {
+      conditions.push(eq(cases.severity, input.severity));
+    }
+    if (input.from !== undefined) {
+      conditions.push(gte(cases.createdAt, input.from));
+    }
+    if (input.to !== undefined) {
+      conditions.push(lte(cases.createdAt, input.to));
+    }
+
+    const maxRows = input.maxRows ?? 5000;
+    const rows = await ctx.db
+      .select({
+        id: cases.id,
+        query: cases.query,
+        title: cases.title,
+        description: cases.description,
+        source: cases.source,
+        status: cases.status,
+        severity: cases.severity,
+        assigneeId: cases.assigneeId,
+        recurrenceCount: cases.recurrenceCount,
+        category: attributions.category,
+        createdAt: cases.createdAt,
+        updatedAt: cases.updatedAt,
+      })
+      .from(cases)
+      .leftJoin(
+        attributions,
+        eq(cases.currentAttributionId, attributions.id),
+      )
+      .where(and(...conditions))
+      .orderBy(desc(cases.createdAt), desc(cases.id))
+      .limit(maxRows + 1);
+
+    const truncated = rows.length > maxRows;
+    const page = truncated ? rows.slice(0, maxRows) : rows;
+    const content = buildCsv(
+      EXPORT_COLUMNS,
+      page.map((row) => [
+        row.id,
+        row.query,
+        row.title,
+        row.description,
+        row.source,
+        row.status,
+        row.severity,
+        row.assigneeId,
+        row.recurrenceCount,
+        row.category,
+        row.createdAt.toISOString(),
+        row.updatedAt.toISOString(),
+      ]),
+    );
+
+    return {
+      filename: `caseloop-cases-${new Date().toISOString().slice(0, 10)}.csv`,
+      contentType: "text/csv; charset=utf-8",
+      content,
+      rowCount: page.length,
+      truncated,
     };
   },
 });

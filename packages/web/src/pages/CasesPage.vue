@@ -53,6 +53,7 @@ const severityFilter = ref<CaseSeverity | "">("");
 const rows = ref<CaseRow[]>([]);
 const nextCursor = ref<string | null>(null);
 const loading = ref(false);
+const exporting = ref(false);
 const errorKey = ref<string | null>(null);
 const noticeKey = ref<string | null>(null);
 
@@ -198,6 +199,41 @@ function onTableClick(event: MouseEvent) {
   if (row !== undefined) openCase(row.id);
 }
 
+async function exportCases() {
+  if (exporting.value) return;
+  exporting.value = true;
+  errorKey.value = null;
+  noticeKey.value = null;
+  try {
+    const filters: Record<string, string> = {};
+    if (statusFilter.value !== "") filters.status = statusFilter.value;
+    if (sourceFilter.value !== "") filters.source = sourceFilter.value;
+    if (severityFilter.value !== "") filters.severity = severityFilter.value;
+    const result = await apiAction<{
+      filename: string;
+      contentType: string;
+      content: string;
+      rowCount: number;
+      truncated: boolean;
+    }>("case.export", filters);
+
+    const blob = new Blob([result.content], { type: result.contentType });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = result.filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    noticeKey.value = result.truncated
+      ? "page.cases.notices.exportedTruncated"
+      : "page.cases.notices.exported";
+  } catch (error) {
+    errorKey.value = errorKeyFor(error);
+  } finally {
+    exporting.value = false;
+  }
+}
+
 async function submitCreate() {
   if (createSubmitting.value) return;
   const query = createForm.query.trim();
@@ -247,6 +283,17 @@ onMounted(() => {
       <div class="cases-page__actions">
         <UiButton variant="secondary" :disabled="loading" @click="load(true)">
           {{ t("page.cases.reload") }}
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          :disabled="loading || exporting"
+          @click="exportCases"
+        >
+          {{
+            exporting
+              ? t("page.cases.exporting")
+              : t("page.cases.export")
+          }}
         </UiButton>
         <UiButton @click="openCreate">{{ t("page.cases.create") }}</UiButton>
       </div>

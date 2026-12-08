@@ -138,6 +138,8 @@ export default {
       subtitle: "查看搜索 bad case 台账，按状态、来源与严重度筛选。",
       reload: "刷新",
       create: "新建案件",
+      export: "导出 CSV",
+      exporting: "正在导出…",
       loading: "正在加载…",
       empty: "没有匹配的案件。",
       loadMore: "加载更多",
@@ -152,6 +154,8 @@ export default {
       stay: "留在看板",
       notices: {
         created: "案件已创建。",
+        exported: "CSV 已导出。",
+        exportedTruncated: "CSV 已导出（超过 5000 行，已截断）。",
       },
       filters: {
         status: "状态",

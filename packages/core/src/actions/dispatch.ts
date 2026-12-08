@@ -101,7 +101,9 @@ export async function dispatchAction(
     action: action.name,
     entity: action.audit.entity,
     entityId: action.audit.entityId?.(output, parsed.data) ?? null,
-    detail: { input: redact(rawInput) },
+    detail: redact(
+      action.audit.detail?.(output, parsed.data) ?? { input: rawInput },
+    ),
   });
 
   return output;

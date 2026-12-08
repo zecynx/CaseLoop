@@ -63,6 +63,8 @@ export interface ActionDef<I = unknown, O = unknown> {
      *  validated input for actions whose output does not carry the id
      *  (delete/test keep the one-argument form working). */
     entityId?: (out: O, input: I) => string | null;
+    /** Optional output-derived audit detail. Defaults to `{ input }`. */
+    detail?: (out: O, input: I) => unknown;
   };
   handler: (ctx: ActionContext, input: I) => Promise<O>;
 }

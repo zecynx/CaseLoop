@@ -1,9 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env } from "cloudflare:test";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { dispatchAction, type Actor } from "../src/actions";
 import { createDb } from "../src/db/client";
-import { cases } from "../src/db/schema";
+import { auditLogs, cases } from "../src/db/schema";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -80,5 +81,48 @@ describe("case reporting", () => {
       bySeverity: { high: 1, low: 1, medium: 1, critical: 0 },
       bySource: { patrol: 1, manual: 1, webhook: 1 },
     });
+  });
+
+  it("exports filtered cases as CSV with BOM, row cap and audit detail", async () => {
+    await db.delete(cases);
+    await db.insert(cases).values([
+      {
+        ...seedCase("e1", tenantId, "new", "high", "patrol"),
+        title: '=HYPERLINK("http://x","click")',
+        createdAt: new Date("2026-12-08T10:00:03Z"),
+      },
+      {
+        ...seedCase("e2", tenantId, "triaged", "medium", "webhook"),
+        createdAt: new Date("2026-12-08T10:00:02Z"),
+      },
+      {
+        ...seedCase("e3", tenantId, "closed", "low", "manual"),
+        createdAt: new Date("2026-12-08T10:00:01Z"),
+      },
+      {
+        ...seedCase("b2", "tenant-b", "new", "high", "manual"),
+        createdAt: new Date("2026-12-08T10:00:04Z"),
+      },
+    ]);
+
+    const output = (await dispatchAction(
+      { db, services: {} },
+      memberActor,
+      "case.export",
+      { maxRows: 2 },
+    )) as { content: string; rowCount: number; truncated: boolean };
+
+    expect(output.rowCount).toBe(2);
+    expect(output.truncated).toBe(true);
+    expect(output.content.startsWith("\uFEFFid,query,title,")).toBe(true);
+    expect(output.content).toContain("\"'=HYPERLINK");
+    expect(output.content).not.toContain("tenant-b");
+
+    const audit = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, "case.export"));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.detail).toContain('"rowCount":2');
   });
 });
