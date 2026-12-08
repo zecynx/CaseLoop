@@ -14,6 +14,7 @@ import TokensPage from "./pages/admin/TokensPage.vue";
 import TrustPage from "./pages/admin/TrustPage.vue";
 import CaseDetailPage from "./pages/CaseDetailPage.vue";
 import CasesPage from "./pages/CasesPage.vue";
+import DashboardPage from "./pages/DashboardPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import PatrolPage from "./pages/PatrolPage.vue";
@@ -28,6 +29,11 @@ export const routes = [
     component: AppLayout,
     // Route records are static so AppLayout's nav computed can resolve them.
     children: [
+      {
+        path: "",
+        name: "dashboard",
+        component: DashboardPage,
+      },
       {
         path: "cases",
         name: "cases",

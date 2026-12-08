@@ -13,6 +13,7 @@ import {
   listCasesAction,
   transitionCaseAction,
 } from "./case";
+import { caseSummaryAction } from "./case-reporting";
 import {
   createConnectorAction,
   deleteConnectorAction,
@@ -82,6 +83,7 @@ registerAction(createCaseAction);
 registerAction(listCasesAction);
 registerAction(getCaseAction);
 registerAction(transitionCaseAction);
+registerAction(caseSummaryAction);
 registerAction(openPatrolCaseAction);
 registerAction(createPatrolQueryAction);
 registerAction(listPatrolQueriesAction);

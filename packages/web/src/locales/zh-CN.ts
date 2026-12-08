@@ -97,6 +97,37 @@ export default {
         generic: "登录失败，请稍后重试。",
       },
     },
+    dashboard: {
+      title: "概览",
+      subtitle: "badcase 闭环的实时状态。",
+      loading: "正在加载…",
+      empty: "暂无数据。",
+      openCases: "查看台账",
+      openCase: "查看 case",
+      tiles: {
+        open: "未关闭",
+        awaitingAttribution: "待归因",
+        closed: "已关闭",
+        recurrenceTotal: "累计复发",
+      },
+      distribution: {
+        status: "按状态",
+        severity: "按严重度",
+      },
+      recentCases: "最近 case",
+      recentHits: "最近巡检命中",
+      quickLinks: "快捷入口",
+      links: {
+        report: "上报 badcase",
+        patrol: "巡检管理",
+        connectors: "搜索连接器",
+        llmProviders: "LLM Provider",
+      },
+      errors: {
+        forbidden: "没有权限查看概览。",
+        generic: "加载概览失败，请稍后重试。",
+      },
+    },
     home: {
       title: "概览",
       welcome: "欢迎回来，{name}。",
