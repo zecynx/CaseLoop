@@ -51,12 +51,16 @@ function emptyCounts<K extends string>(keys: readonly K[]): Record<K, number> {
 
 const summaryInput = z.object({});
 
+const isoDate = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)), "invalid date");
+
 const exportInput = z.object({
   status: z.enum(CASE_STATUSES).optional(),
   source: z.enum(CASE_SOURCES).optional(),
   severity: z.enum(CASE_SEVERITIES).optional(),
-  from: z.coerce.date().optional(),
-  to: z.coerce.date().optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
   maxRows: z.number().int().min(1).max(5000).optional(),
 });
 
@@ -177,8 +181,8 @@ export const caseExportAction = defineAction<
         status: input.status,
         source: input.source,
         severity: input.severity,
-        from: input.from?.toISOString(),
-        to: input.to?.toISOString(),
+        from: input.from,
+        to: input.to,
         maxRows: input.maxRows,
       },
       rowCount: out.rowCount,
@@ -197,10 +201,10 @@ export const caseExportAction = defineAction<
       conditions.push(eq(cases.severity, input.severity));
     }
     if (input.from !== undefined) {
-      conditions.push(gte(cases.createdAt, input.from));
+      conditions.push(gte(cases.createdAt, new Date(input.from)));
     }
     if (input.to !== undefined) {
-      conditions.push(lte(cases.createdAt, input.to));
+      conditions.push(lte(cases.createdAt, new Date(input.to)));
     }
 
     const maxRows = input.maxRows ?? 5000;

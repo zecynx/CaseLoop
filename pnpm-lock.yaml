@@ -47,6 +47,9 @@ importers:
 
   packages/mcp:
     dependencies:
+      '@caseloop/api-client':
+        specifier: workspace:*
+        version: link:../api-client
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)

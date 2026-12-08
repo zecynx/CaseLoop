@@ -16,13 +16,20 @@ function env(overrides: Record<string, string | undefined> = {}) {
 }
 
 describe("mcp config", () => {
-  it("parses env values and defaults the timeout", () => {
+  it("parses env values and defaults the timeout and api prefix", () => {
     expect(loadConfig(env())).toEqual({
       baseUrl: "https://cases.example.com",
       token: VALID_TOKEN,
+      apiPrefix: "/v1",
       timeoutMs: DEFAULT_TIMEOUT_MS,
     });
     expect(DEFAULT_TIMEOUT_MS).toBe(10_000);
+  });
+
+  it("accepts an explicit api prefix", () => {
+    expect(loadConfig(env({ CASELOOP_API_PREFIX: "/api" })).apiPrefix).toBe(
+      "/api",
+    );
   });
 
   it("accepts an explicit positive timeout", () => {

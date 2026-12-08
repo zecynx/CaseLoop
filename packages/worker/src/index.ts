@@ -60,13 +60,17 @@ app.onError((err, c) => {
   return c.json({ error: "internal_server_error" }, 500);
 });
 
-app.get("/api/health", (c) => c.json({ ok: true }));
-
-app.route("/api/auth", authRoutes);
-app.route("/api/setup", setupRoutes);
-app.route("/api/actions", actionRoutes);
-app.route("/api/webhooks", webhookRoutes);
-app.route("/api/audit-logs", auditRoutes);
+// One API app, two prefixes: /api is frozen for existing clients, /v1 is the
+// formal versioned surface used by api-client/MCP/CLI.
+const api = new Hono<AppEnv>();
+api.get("/health", (c) => c.json({ ok: true }));
+api.route("/auth", authRoutes);
+api.route("/setup", setupRoutes);
+api.route("/actions", actionRoutes);
+api.route("/webhooks", webhookRoutes);
+api.route("/audit-logs", auditRoutes);
+app.route("/api", api);
+app.route("/v1", api);
 
 export { app };
 
@@ -112,7 +116,8 @@ export function handleScheduled(
  */
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    if (new URL(request.url).pathname.startsWith("/api/")) {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/api/") || path.startsWith("/v1/")) {
       return app.fetch(request, env, ctx);
     }
     return env.ASSETS.fetch(request);

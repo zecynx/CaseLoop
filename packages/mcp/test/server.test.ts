@@ -1,49 +1,39 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiClient } from "../src/client.js";
+import { createClient } from "../src/client.js";
 import type { McpConfig } from "../src/config.js";
 import { buildServer } from "../src/server.js";
 
 const config: McpConfig = {
   baseUrl: "https://cases.example.com",
   token: `cl_${"b".repeat(64)}`,
+  apiPrefix: "/api",
   timeoutMs: 1_000,
 };
 
+function action(name: string, description: string) {
+  return {
+    name,
+    description,
+    inputJsonSchema: { type: "object", properties: {}, required: [] },
+    permission: { kind: "public" },
+    trustDefault: "auto",
+  };
+}
+
 const catalog = {
   actions: [
-    {
-      name: "case.list",
-      description: "List search bad cases in the current tenant.",
-      inputJsonSchema: {
-        type: "object",
-        properties: {
-          status: { type: "string", enum: ["new", "closed"] },
-        },
-        required: [],
-      },
-      permission: { kind: "public" },
-      trustDefault: "auto",
-    },
-    {
-      name: "case.get",
-      description: "Get one case.",
-      inputJsonSchema: {
-        type: "object",
-        properties: { id: { type: "string" } },
-        required: ["id"],
-      },
-      permission: { kind: "public" },
-      trustDefault: "auto",
-    },
-    {
-      name: "snapshot.list",
-      description: "List snapshots.",
-      inputJsonSchema: { type: "object", properties: {}, required: [] },
-      permission: { kind: "public" },
-      trustDefault: "auto",
-    },
+    action("case.list", "List search bad cases in the current tenant."),
+    action("case.get", "Get one case."),
+    action("snapshot.list", "List snapshots."),
+    action("case.summary", "Summarize cases."),
+    action("case.export", "Export cases."),
+    action("patrolRun.list", "List patrol runs."),
+    action("member.update", "Rename a member."),
+    ...Array.from({ length: 46 }, (_, index) =>
+      action(`test.action${index}`, `Test action ${index}.`),
+    ),
   ],
 };
 
@@ -91,7 +81,10 @@ describe("mcp server generation", () => {
   });
 
   async function connect() {
-    const client = new ApiClient(config, fakeFetch() as unknown as typeof fetch);
+    const client = createClient({
+      ...config,
+      fetch: fakeFetch() as unknown as typeof fetch,
+    });
     const server = await buildServer(client);
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -113,8 +106,17 @@ describe("mcp server generation", () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
+    expect(tools.tools).toHaveLength(53);
     expect(names).toEqual(
-      expect.arrayContaining(["cl_case_list", "cl_case_get", "cl_snapshot_list"]),
+      expect.arrayContaining([
+        "cl_case_list",
+        "cl_case_get",
+        "cl_snapshot_list",
+        "cl_case_summary",
+        "cl_case_export",
+        "cl_patrolRun_list",
+        "cl_member_update",
+      ]),
     );
     expect(
       tools.tools.find((tool) => tool.name === "cl_case_list")?.description,

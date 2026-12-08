@@ -1,18 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ApiClient } from "./client.js";
+import type { ActionMeta as ClientActionMeta } from "@caseloop/api-client";
+import type { ApiClient } from "./client.js";
 import { jsonSchemaToZodShape, type JsonSchemaObject } from "./convert.js";
 import { toErrorResult } from "./result.js";
 
-export interface ActionMeta {
-  name: string;
-  description: string;
+interface ActionMeta
+  extends Omit<ClientActionMeta, "inputJsonSchema"> {
   inputJsonSchema: JsonSchemaObject;
-  permission: unknown;
-  trustDefault: "auto" | "confirm";
-}
-
-interface ActionCatalog {
-  actions: ActionMeta[];
 }
 
 function isActionMeta(value: unknown): value is ActionMeta {
@@ -28,21 +22,14 @@ function isActionMeta(value: unknown): value is ActionMeta {
 }
 
 async function loadCatalog(client: ApiClient): Promise<ActionMeta[]> {
-  const body = await client.request("GET", "/api/actions/meta");
-  const actions = (body as Partial<ActionCatalog> | undefined)?.actions;
-  if (!Array.isArray(actions)) {
-    throw new Error(
-      "worker returned an invalid action catalog from /api/actions/meta",
-    );
-  }
-
+  const actions = await client.meta();
   const valid: ActionMeta[] = [];
   for (const action of actions) {
     if (isActionMeta(action)) {
       valid.push(action);
     } else {
       console.warn(
-        "[caseloop-mcp] skipping malformed action metadata from /api/actions/meta",
+        "[caseloop-mcp] skipping malformed action metadata from /actions/meta",
       );
     }
   }
@@ -63,11 +50,7 @@ export async function buildServer(client: ApiClient): Promise<McpServer> {
       },
       async (args) => {
         try {
-          const output = await client.request(
-            "POST",
-            `/api/actions/${action.name}`,
-            { body: args },
-          );
+          const output = await client.request(action.name, args);
           return {
             content: [
               {
