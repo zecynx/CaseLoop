@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, api } from "../../api/client";
+import { useAuthStore } from "../../stores/auth";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiCard from "../../ui/UiCard.vue";
@@ -14,6 +15,9 @@ interface TokenSummary {
   prefix: string;
   /** ["*"] means full access (the worker echoes it for legacy NULL scopes). */
   scopes: string[];
+  userId: string;
+  userName: string | null;
+  userEmail: string | null;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -34,10 +38,13 @@ interface Secret {
 }
 
 const { t, locale } = useI18n();
+const auth = useAuthStore();
 
 const tokens = ref<TokenSummary[]>([]);
 const loading = ref(false);
 const errorKey = ref<string | null>(null);
+const showAll = ref(false);
+const canSeeAll = computed(() => auth.role === "tenant_admin");
 
 const name = ref("");
 const scopesInput = ref("");
@@ -61,6 +68,9 @@ const KNOWN_ERRORS = new Set([
 const columns = computed(() => [
   { key: "name", label: t("page.tokens.columns.name") },
   { key: "prefix", label: t("page.tokens.columns.prefix") },
+  ...(showAll.value
+    ? [{ key: "owner", label: t("page.tokens.columns.owner") }]
+    : []),
   { key: "scopes", label: t("page.tokens.columns.scopes") },
   { key: "status", label: t("page.tokens.columns.status") },
   { key: "createdAt", label: t("page.tokens.columns.createdAt") },
@@ -107,7 +117,7 @@ async function loadTokens() {
   try {
     tokens.value = await api<TokenSummary[]>("/api/actions/token.list", {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify({ all: showAll.value && canSeeAll.value }),
     });
   } catch (error) {
     errorKey.value = errorKeyFor(error);
@@ -186,6 +196,10 @@ function closeSecret() {
   secret.value = null;
 }
 
+watch(showAll, () => {
+  if (canSeeAll.value) void loadTokens();
+});
+
 onMounted(loadTokens);
 </script>
 
@@ -196,9 +210,23 @@ onMounted(loadTokens);
         <h1 class="admin-page__title">{{ t("page.tokens.title") }}</h1>
         <p class="admin-page__subtitle">{{ t("page.tokens.subtitle") }}</p>
       </div>
-      <UiButton variant="secondary" :disabled="loading" @click="loadTokens">
-        {{ t("page.tokens.reload") }}
-      </UiButton>
+      <div class="tokens-actions">
+        <UiButton
+          v-if="canSeeAll"
+          variant="secondary"
+          :aria-pressed="showAll"
+          @click="showAll = !showAll"
+        >
+          {{
+            showAll
+              ? t("page.tokens.showOwn")
+              : t("page.tokens.showAll")
+          }}
+        </UiButton>
+        <UiButton variant="secondary" :disabled="loading" @click="loadTokens">
+          {{ t("page.tokens.reload") }}
+        </UiButton>
+      </div>
     </header>
 
     <UiCard :title="t('page.tokens.createTitle')">
@@ -251,6 +279,9 @@ onMounted(loadTokens);
     >
       <template #cell-prefix="{ value }">
         <code>{{ value }}</code>
+      </template>
+      <template #cell-owner="{ row }">
+        {{ row.userName ?? row.userEmail ?? row.userId }}
       </template>
       <template #cell-scopes="{ row }">
         <UiBadge v-if="isFullAccess(row.scopes)" tone="accent">
@@ -348,6 +379,12 @@ onMounted(loadTokens);
   margin: 0.35rem 0 0;
   color: var(--fg-muted);
   font-size: 0.9rem;
+}
+
+.tokens-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .admin-alert {

@@ -62,7 +62,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     to: "/admin/tokens",
     labelKey: "layout.nav.tokens",
-    roles: ["tenant_admin"],
+    roles: ["tenant_admin", "member"],
   },
   {
     to: "/admin/trust",

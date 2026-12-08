@@ -858,6 +858,8 @@ export default {
       empty: "还没有访问令牌。",
       revoke: "撤销",
       never: "从未使用",
+      showAll: "全部成员",
+      showOwn: "只看自己",
       secretTitle: "新访问令牌",
       secretSubtitle: "令牌只显示一次，请立即复制保存。",
       secretFor: "令牌名称：{name}",
@@ -869,6 +871,7 @@ export default {
       columns: {
         name: "名称",
         prefix: "前缀",
+        owner: "所属成员",
         scopes: "权限范围",
         status: "状态",
         createdAt: "创建时间",

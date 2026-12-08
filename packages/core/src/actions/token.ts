@@ -5,7 +5,7 @@ import {
   generateToken,
   hashApiToken,
 } from "../auth/token";
-import { apiTokens } from "../db/schema";
+import { apiTokens, users } from "../db/schema";
 import {
   parseScopes,
   SCOPE_PATTERN,
@@ -26,7 +26,9 @@ const createInput = z.object({
   scopes: z.array(z.string().regex(SCOPE_PATTERN)).optional(),
 });
 
-const listInput = z.object({});
+const listInput = z.object({
+  all: z.boolean().optional(),
+});
 
 const revokeInput = z.object({
   id: z.string().min(1),
@@ -37,6 +39,9 @@ export interface TokenSummary {
   name: string;
   prefix: string;
   scopes: string[];
+  userId: string;
+  userName: string | null;
+  userEmail: string | null;
   createdAt: Date;
   lastUsedAt: Date | null;
   revokedAt: Date | null;
@@ -99,19 +104,29 @@ export const listTokensAction = defineAction<
   permission: tokenPermission,
   trustDefault: "auto",
   audit: { entity: "api_token" },
-  handler: async (ctx) => {
+  handler: async (ctx, input) => {
+    const all = input.all === true && ctx.actor.role === "tenant_admin";
+    const conditions = [eq(apiTokens.tenantId, ctx.actor.tenantId)];
+    if (!all) {
+      conditions.push(eq(apiTokens.userId, ctx.actor.userId ?? ""));
+    }
+
     const rows = await ctx.db
       .select({
         id: apiTokens.id,
         name: apiTokens.name,
         prefix: apiTokens.prefix,
         scopes: apiTokens.scopes,
+        userId: apiTokens.userId,
+        userName: users.name,
+        userEmail: users.email,
         createdAt: apiTokens.createdAt,
         lastUsedAt: apiTokens.lastUsedAt,
         revokedAt: apiTokens.revokedAt,
       })
       .from(apiTokens)
-      .where(eq(apiTokens.tenantId, ctx.actor.tenantId))
+      .innerJoin(users, eq(apiTokens.userId, users.id))
+      .where(and(...conditions))
       .orderBy(desc(apiTokens.createdAt));
 
     // Prefix only: the plaintext token and its hash never leave the database.
@@ -133,6 +148,26 @@ export const revokeTokenAction = defineAction<
   trustDefault: "confirm",
   audit: { entity: "api_token" },
   handler: async (ctx, input) => {
+    // Resolve ownership first: a non-admin may only revoke their own token,
+    // and both cross-tenant and other-user ids are indistinguishable 404s.
+    const [target] = await ctx.db
+      .select({ id: apiTokens.id, userId: apiTokens.userId })
+      .from(apiTokens)
+      .where(
+        and(
+          eq(apiTokens.id, input.id),
+          eq(apiTokens.tenantId, ctx.actor.tenantId),
+        ),
+      )
+      .limit(1);
+    if (
+      target === undefined ||
+      (ctx.actor.role !== "tenant_admin" &&
+        target.userId !== ctx.actor.userId)
+    ) {
+      throw new ActionError(404, "not_found");
+    }
+
     const revoked = await ctx.db
       .update(apiTokens)
       .set({ revokedAt: new Date() })
@@ -145,7 +180,7 @@ export const revokeTokenAction = defineAction<
       )
       .returning({ id: apiTokens.id });
 
-    // A cross-tenant id and a missing/revoked id are indistinguishable.
+    // A missing/already-revoked id is indistinguishable from a foreign id.
     if (revoked.length === 0) {
       throw new ActionError(404, "not_found");
     }

@@ -75,6 +75,28 @@ async function createToken(
   return (await response.json()) as CreatedToken;
 }
 
+async function registerMember(
+  adminCookie: string,
+  email: string,
+): Promise<{ cookie: string; email: string }> {
+  const invitedResponse = await action(
+    "member.invite",
+    { email, name: email, role: "member" },
+    adminCookie,
+  );
+  expect(invitedResponse.status).toBe(200);
+  const invited = (await invitedResponse.json()) as {
+    email: string;
+    initialPassword: string;
+  };
+  const loginResponse = await postJson("/api/auth/login", {
+    email,
+    password: invited.initialPassword,
+  });
+  expect(loginResponse.status).toBe(200);
+  return { cookie: sessionCookieOf(loginResponse), email };
+}
+
 beforeAll(async () => {
   await applyD1Migrations(
     testEnv.DB,
@@ -93,6 +115,51 @@ beforeEach(async () => {
 });
 
 describe("token actions via HTTP bridge", () => {
+  it("members only see and revoke their own tokens", async () => {
+    const admin = await registerAndGetCookie();
+    const a = await registerMember(admin, "member-a@example.com");
+    const b = await registerMember(admin, "member-b@example.com");
+
+    await createToken(admin, "admin-token");
+    const aToken = await createToken(a.cookie, "a-token");
+    const bToken = await createToken(b.cookie, "b-token");
+
+    const aList = (await (
+      await action("token.list", {}, a.cookie)
+    ).json()) as Array<{ id: string }>;
+    expect(aList.map((token) => token.id)).toEqual([aToken.id]);
+
+    const revokeOther = await action(
+      "token.revoke",
+      { id: bToken.id },
+      a.cookie,
+    );
+    expect(revokeOther.status).toBe(404);
+
+    const stillActive = await db
+      .select()
+      .from(apiTokens)
+      .where(eq(apiTokens.id, bToken.id));
+    expect(stillActive[0]?.revokedAt).toBeNull();
+  }, 60_000);
+
+  it("admins can list all tokens with owner info and revoke others", async () => {
+    const admin = await registerAndGetCookie();
+    const b = await registerMember(admin, "member-b@example.com");
+    const bToken = await createToken(b.cookie, "b-token");
+
+    const all = (await (
+      await action("token.list", { all: true }, admin)
+    ).json()) as Array<{ id: string; userEmail: string | null }>;
+    expect(all.find((token) => token.id === bToken.id)?.userEmail).toBe(
+      "member-b@example.com",
+    );
+
+    expect(
+      (await action("token.revoke", { id: bToken.id }, admin)).status,
+    ).toBe(200);
+  }, 60_000);
+
   it("create returns plaintext once; list shows prefix only; auth with token works", async () => {
     const cookie = await registerAndGetCookie();
 
