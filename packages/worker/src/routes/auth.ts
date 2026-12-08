@@ -17,13 +17,15 @@ import {
 } from "../middleware/auth";
 import { zValidator } from "../validation";
 
-const credentialsSchema = z.object({
+const loginSchema = z.object({
   email: z.string().trim().email(),
-  password: z.string().min(1),
+  password: z.string().min(1).max(128),
 });
 
-const registerSchema = credentialsSchema.extend({
+const registerSchema = z.object({
+  email: z.string().trim().email(),
   name: z.string().trim().min(1),
+  password: z.string().min(8).max(128),
 });
 
 export const authRoutes = new Hono<AppEnv>();
@@ -64,7 +66,7 @@ authRoutes.post(
   },
 );
 
-authRoutes.post("/login", zValidator("json", credentialsSchema), async (c) => {
+authRoutes.post("/login", zValidator("json", loginSchema), async (c) => {
   const db = createDb(c.env);
   const { password } = c.req.valid("json");
   // Emails are stored lowercase; login must match the normalized form.

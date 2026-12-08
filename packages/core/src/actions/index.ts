@@ -32,6 +32,7 @@ import {
   inviteMemberAction,
   listMembersAction,
   resetMemberPasswordAction,
+  updateMemberAction,
 } from "./member";
 import {
   createPatrolQueryAction,
@@ -74,6 +75,7 @@ registerAction(listTokensAction);
 registerAction(revokeTokenAction);
 registerAction(inviteMemberAction);
 registerAction(listMembersAction);
+registerAction(updateMemberAction);
 registerAction(resetMemberPasswordAction);
 registerAction(disableMemberAction);
 registerAction(createCaseAction);

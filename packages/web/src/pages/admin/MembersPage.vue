@@ -58,6 +58,11 @@ const secret = ref<Secret | null>(null);
 const copied = ref(false);
 const busyId = ref<string | null>(null);
 
+const renameTarget = ref<Member | null>(null);
+const renameName = ref("");
+const renameSubmitting = ref(false);
+const renameErrorKey = ref<string | null>(null);
+
 const KNOWN_ERRORS = new Set([
   "forbidden",
   "email_taken",
@@ -192,6 +197,38 @@ async function resetPassword(member: Member) {
   }
 }
 
+function openRename(member: Member) {
+  renameTarget.value = member;
+  renameName.value = member.name;
+  renameErrorKey.value = null;
+}
+
+function closeRename() {
+  if (renameSubmitting.value) return;
+  renameTarget.value = null;
+}
+
+async function submitRename() {
+  const target = renameTarget.value;
+  const name = renameName.value.trim();
+  if (target === null || name === "" || renameSubmitting.value) return;
+
+  renameSubmitting.value = true;
+  renameErrorKey.value = null;
+  try {
+    await api<{ ok: true }>("/api/actions/member.update", {
+      method: "POST",
+      body: JSON.stringify({ id: target.id, name }),
+    });
+    renameTarget.value = null;
+    await loadMembers();
+  } catch (error) {
+    renameErrorKey.value = errorKeyFor(error);
+  } finally {
+    renameSubmitting.value = false;
+  }
+}
+
 async function disableMember(member: Member) {
   if (
     !window.confirm(
@@ -274,6 +311,13 @@ onMounted(loadMembers);
       </template>
       <template #cell-actions="{ row }">
         <div class="row-actions">
+          <UiButton
+            variant="secondary"
+            :disabled="busyId === row.id"
+            @click="openRename(row)"
+          >
+            {{ t("page.members.rename") }}
+          </UiButton>
           <UiButton
             variant="secondary"
             :disabled="busyId === row.id"
@@ -386,6 +430,64 @@ onMounted(loadMembers);
                   inviteSubmitting
                     ? t("page.members.inviting")
                     : t("page.members.submitInvite")
+                }}
+              </UiButton>
+            </footer>
+          </form>
+        </div>
+      </div>
+
+      <div
+        v-if="renameTarget"
+        class="modal-backdrop"
+        @click.self="closeRename"
+      >
+        <div
+          class="modal"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t('page.members.renameTitle')"
+        >
+          <header class="modal__header">
+            <h2>{{ t("page.members.renameTitle") }}</h2>
+            <UiButton variant="ghost" @click="closeRename">
+              {{ t("page.members.close") }}
+            </UiButton>
+          </header>
+          <p class="modal__subtitle">
+            {{ t("page.members.renameSubtitle") }}
+          </p>
+          <form class="invite-form" @submit.prevent="submitRename">
+            <div class="field">
+              <label for="rename-name">
+                {{ t("page.members.form.name") }}
+              </label>
+              <UiInput
+                id="rename-name"
+                v-model="renameName"
+                :placeholder="t('page.members.form.namePlaceholder')"
+                :disabled="renameSubmitting"
+              />
+            </div>
+            <p v-if="renameErrorKey" class="admin-alert" role="alert">
+              {{ t(renameErrorKey) }}
+            </p>
+            <footer class="modal__footer">
+              <UiButton
+                variant="secondary"
+                :disabled="renameSubmitting"
+                @click="closeRename"
+              >
+                {{ t("page.members.cancel") }}
+              </UiButton>
+              <UiButton
+                type="submit"
+                :disabled="renameSubmitting || renameName.trim() === ''"
+              >
+                {{
+                  renameSubmitting
+                    ? t("page.members.renaming")
+                    : t("page.members.submitRename")
                 }}
               </UiButton>
             </footer>

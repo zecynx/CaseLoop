@@ -95,6 +95,15 @@ async function invite(
   return action("member.invite", { email, name, role }, cookie);
 }
 
+async function loginAsMember(
+  email: string,
+  initialPassword: string,
+): Promise<string> {
+  const response = await login(email, initialPassword);
+  expect(response.status).toBe(200);
+  return sessionCookieOf(response);
+}
+
 /** Seed a foreign tenant/user/membership directly: registration is closed. */
 async function seedForeignMember(): Promise<{ userId: string }> {
   const tenantId = crypto.randomUUID();
@@ -133,6 +142,55 @@ beforeEach(async () => {
 });
 
 describe("member actions", () => {
+  it("member.update renames a member and writes an audit row", async () => {
+    const adminCookie = await registerAdmin();
+    const invited = (await (
+      await invite(adminCookie, "m@example.com", "M", "member")
+    ).json()) as InvitedMember;
+    await loginAsMember(invited.email, invited.initialPassword);
+
+    const response = await action(
+      "member.update",
+      { id: invited.id, name: "新名字" },
+      adminCookie,
+    );
+    expect(response.status).toBe(200);
+
+    const list = await action("member.list", {}, adminCookie);
+    const rows = (await list.json()) as Array<{ id: string; name: string }>;
+    expect(rows.find((row) => row.id === invited.id)?.name).toBe("新名字");
+
+    const audits = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.action, "member.update"));
+    expect(audits).toHaveLength(1);
+  });
+
+  it("member.update is admin-only and 404s cross-tenant", async () => {
+    const adminCookie = await registerAdmin();
+    const invited = (await (
+      await invite(adminCookie, "m@example.com", "M", "member")
+    ).json()) as InvitedMember;
+    const memberCookie = await loginAsMember(
+      invited.email,
+      invited.initialPassword,
+    );
+    const foreign = await seedForeignMember();
+
+    expect(
+      (await action("member.update", { id: invited.id, name: "x" }, memberCookie))
+        .status,
+    ).toBe(403);
+    expect(
+      (await action(
+        "member.update",
+        { id: foreign.userId, name: "x" },
+        adminCookie,
+      )).status,
+    ).toBe(404);
+  });
+
   it("invite returns initialPassword once and login with it works", async () => {
     const adminCookie = await registerAdmin();
 

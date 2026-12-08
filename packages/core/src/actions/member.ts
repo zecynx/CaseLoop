@@ -23,6 +23,11 @@ const idInput = z.object({
   id: z.string().min(1),
 });
 
+const updateInput = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(100),
+});
+
 export interface InviteOutput {
   id: string;
   email: string;
@@ -124,6 +129,34 @@ export const listMembersAction = defineAction<
       .innerJoin(users, eq(users.id, memberships.userId))
       .where(eq(memberships.tenantId, ctx.actor.tenantId))
       .orderBy(asc(users.createdAt));
+  },
+});
+
+export const updateMemberAction = defineAction<
+  z.infer<typeof updateInput>,
+  { ok: true }
+>({
+  name: "member.update",
+  description: "Rename a member in the current tenant.",
+  input: updateInput,
+  permission: memberPermission,
+  trustDefault: "confirm",
+  audit: { entity: "user", entityId: (_out, input) => input.id },
+  handler: async (ctx, input) => {
+    // The membership subquery scopes by tenant: a foreign id and a missing id
+    // are both 404, indistinguishable per the cross-tenant contract.
+    const result = await ctx.db.runSql(sql`
+      UPDATE users SET name = ${input.name}
+      WHERE id = ${input.id}
+        AND id IN (
+          SELECT user_id FROM memberships
+          WHERE tenant_id = ${ctx.actor.tenantId}
+        )
+    `);
+    if (result.changes === 0) {
+      throw new ActionError(404, "not_found");
+    }
+    return { ok: true };
   },
 });
 

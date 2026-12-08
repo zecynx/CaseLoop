@@ -81,6 +81,25 @@ beforeEach(async () => {
 });
 
 describe("auth", () => {
+  it("rejects a register password shorter than 8 characters", async () => {
+    const response = await postJson("/api/auth/register", {
+      name: "A",
+      email: "short@example.com",
+      password: "1234567",
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_params" });
+  });
+
+  it("accepts an 8-character register password", async () => {
+    const response = await postJson("/api/auth/register", {
+      name: "A",
+      email: "eight@example.com",
+      password: "12345678",
+    });
+    expect(response.status).toBe(200);
+  });
+
   it("first register bootstraps tenant and sets cookie; second register → 403 registration_closed", async () => {
     expect(await (await SELF.fetch("https://example.com/api/setup/status")).json())
       .toEqual({ needsSetup: true });
