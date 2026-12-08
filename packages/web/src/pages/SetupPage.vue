@@ -2,6 +2,8 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRouter } from "vue-router";
+import { useTheme } from "../ui/theme/vue";
+import ThemeToggle from "../ui/theme/ThemeToggle.vue";
 import { ApiError } from "../api/client";
 import { useAuthStore } from "../stores/auth";
 import UiButton from "../ui/UiButton.vue";
@@ -18,6 +20,10 @@ const REGISTER_ERRORS = new Set([
 const { t } = useI18n();
 const router = useRouter();
 const auth = useAuthStore();
+const { isDark } = useTheme();
+const themeLabel = computed(() =>
+  isDark.value ? t("theme.toLight") : t("theme.toDark"),
+);
 
 const name = ref("");
 const email = ref("");
@@ -57,6 +63,7 @@ async function submit() {
 
 <template>
   <main class="auth-page">
+    <ThemeToggle class="auth-theme-toggle" :label="themeLabel" />
     <UiCard class="auth-card" :title="t('page.setup.title')">
       <p class="auth-subtitle">{{ t("page.setup.subtitle") }}</p>
       <form class="auth-form" @submit.prevent="submit">

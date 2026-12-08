@@ -1,4 +1,8 @@
 export default {
+  theme: {
+    toLight: "切换到浅色模式",
+    toDark: "切换到深色模式",
+  },
   layout: {
     appName: "CaseLoop",
     nav: {

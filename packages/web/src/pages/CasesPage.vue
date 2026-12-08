@@ -626,8 +626,8 @@ onMounted(() => {
 
 .preset-chip--active {
   border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .preset-chip:disabled {

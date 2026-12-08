@@ -2,6 +2,8 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRouter } from "vue-router";
+import { useTheme } from "../ui/theme/vue";
+import ThemeToggle from "../ui/theme/ThemeToggle.vue";
 import { useAuthStore, type Role } from "../stores/auth";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
@@ -77,6 +79,10 @@ const NAV_ITEMS: NavItem[] = [
 const { t } = useI18n();
 const router = useRouter();
 const auth = useAuthStore();
+const { isDark } = useTheme();
+const themeLabel = computed(() =>
+  isDark.value ? t("theme.toLight") : t("theme.toDark"),
+);
 
 const navItems = computed(() => {
   const role = auth.role;
@@ -105,6 +111,7 @@ async function logout() {
         role="group"
         :aria-label="t('layout.userMenu')"
       >
+        <ThemeToggle :label="themeLabel" />
         <div class="user-menu__identity">
           <span class="user-menu__name">{{ auth.user?.name }}</span>
           <span class="user-menu__tenant">{{ auth.tenant?.name }}</span>

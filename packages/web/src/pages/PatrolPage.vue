@@ -1151,8 +1151,8 @@ onMounted(loadAll);
 
 .layer-chip--active {
   border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .layer-chip__count {
