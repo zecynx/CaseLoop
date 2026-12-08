@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。动作总数为 49。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；动作总数为 53。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
 
 ## 产品定位
 
@@ -30,7 +30,8 @@
 
 ```
 Web UI (Vue) ─┐
-              ├──▶ POST /api/actions/:name ──▶ dispatchAction ──▶ action handler
+              ├──▶ POST /v1/actions/:name ──▶ dispatchAction ──▶ action handler
+              │    （/api 是冻结别名）
 MCP (stdio) ──┤         （同一动作契约）              │
 Webhook ──────┘                                       ├─ zod 校验
                                                       ├─ 权限（角色 / token）
@@ -39,7 +40,7 @@ Webhook ──────┘                                       ├─ zod �
                                                       └─ 审计（append-only、脱敏）
 ```
 
-- **Web UI 与 MCP 是同一动作层的两个客户端**。MCP 工具由 `GET /api/actions/meta` 的动作注册表生成，参数 schema 直接来自 zod，因此人类与 Agent 的行为天然一致。
+- **Web UI 与 MCP 是同一动作层的两个客户端**。MCP 工具由 `GET /v1/actions/meta` 的动作注册表生成，参数 schema 直接来自 zod，因此人类与 Agent 的行为天然一致；`/api` 保留为冻结别名。
 - **多租户行级隔离**：所有业务表带 `tenant_id`，`Actor` 携带租户与角色；跨租户访问与不存在统一返回 `404`。
 - **审计不可绕过**：审计日志 append-only、无外键，实体删除后仍保留；输入中匹配 `/password|token|secret/i` 的字段值写入前替换为 `[redacted]`。
 - **认证**：登录会话存 KV（`cl_session` cookie，7 天滑动过期）；Agent 使用 Bearer API token（`cl_…`，只存哈希）。
@@ -56,10 +57,11 @@ Webhook ──────┘                                       ├─ zod �
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 49 个动作、认证原语、连接器、快照/巡检/归因/回归消费者、QueryJudge 客户端、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
+| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 53 个动作、认证原语、连接器、快照/巡检/归因/回归消费者、QueryJudge 客户端、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
 | `packages/worker` | Cloudflare 适配层：Hono 路由、D1/KV/Queues/AI/ASSETS binding、Argon2 密码哈希、队列与 scheduled 入口；A1 期间保留兼容 shim |
-| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：台账、详情（含归因与回归卡片）、上报、巡检管理、连接器 / LLM Provider / QueryJudge 集成 / 信任策略 / 令牌设置 |
-| `packages/mcp` | stdio MCP server：从动作注册表生成 `cl_*` 工具 |
+| `packages/api-client` | 零运行时依赖的类型化 action HTTP 客户端；MCP 与后续 CLI 共用 |
+| `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：Dashboard、台账、详情（含归因与回归卡片）、上报、巡检管理与 run 历史、连接器 / LLM Provider / QueryJudge 集成 / 信任策略 / 令牌设置 |
+| `packages/mcp` | stdio MCP server：从 `/actions/meta` 生成 `cl_*` 工具，基于 api-client |
 | `docs` | 设计文档与实施计划 |
 
 > **A1 过渡结构**：`packages/worker` 中带 `// A1 compatibility shim; remove in A2.` 的文件只做转导出或旧签名适配，不含业务逻辑；新代码应直接从 `@caseloop/core/*` 导入。schema 变更后运行 `pnpm --filter @caseloop/core db:generate`，迁移生成到 `packages/core/drizzle`。
@@ -248,7 +250,7 @@ M4 把「主动巡检」接入同一个 case 模型：定时对分层 query 池�
 - 队列 `case-patrol`：producer binding `CASE_PATROL`，consumer `max_batch_size = 10`、`max_retries = 3`。dispatcher 和 `patrolTask.run` 投递相同的 `{ taskId, tenantId }` 消息。
 - 消费者对不存在/已删除的任务 ack 跳过且不写 run；**不复查 `enabled`**——cron 的 enabled 过滤在 dispatcher，手动 run 是显式人类意图，必须执行。
 - 每条消息创建一条 `patrol_runs`（`running` → `completed` / `failed`），完成后更新任务 `lastRunAt`。单 query 的抓取/映射错误被隔离并计入 `stats.errors`；意外错误把 run 标记 `failed` 并让队列按 `max_retries` 重试。
-- run 统计写入 `patrol_runs.stats`：`{ queries, hits, casesCreated, deduped, reopened, errors, llmError?, truncated? }`。M4 没有 run 历史页面或动作，`/patrol` 页面展示最近 `patrol_hits`；排查 run 统计可直接查本地/远程 D1 的 `patrol_runs`。
+- run 统计写入 `patrol_runs.stats`：`{ queries, hits, casesCreated, deduped, reopened, errors, llmError?, truncated? }`。A2.0 起 `/patrol` 页面有「运行历史」区块，`patrolRun.list` 支持按任务/状态过滤与游标分页；M4 的「只能查 D1」限制已消除。
 
 本地手动触发 dispatcher（`wrangler dev` 不自动跑 cron）：
 
@@ -382,6 +384,8 @@ Trust 策略回答「这个动作是否必须由人类执行」。有效值 = �
 
 ### Token scopes（Token 能调用哪些动作）
 
+访问令牌页对 `tenant_admin` 与 `member` 可见：member 默认只看到/吊销自己的 token；admin 可切换「全部成员」查看 owner 并吊销任意租户内 token。viewer 不可见。
+
 `api_tokens.scopes` 是 JSON 字符串数组，**nullable**：
 
 - `NULL`（M1 已发 token / 创建时未指定）视为 `["*"]`，允许全部动作，保持向后兼容。
@@ -398,6 +402,7 @@ Trust 策略回答「这个动作是否必须由人类执行」。有效值 = �
 `packages/mcp` 是私有 workspace 包，**不能用 `npx` 从 npm 安装**；请先构建，再让 MCP 客户端用 `node` 直接启动 `dist/index.js`。
 
 ```bash
+pnpm --filter @caseloop/api-client build
 pnpm --filter ./packages/mcp build
 # 产物：packages/mcp/dist/index.js
 ```
@@ -412,34 +417,36 @@ pnpm --filter ./packages/mcp build
       "args": ["<绝对路径>/packages/mcp/dist/index.js"],
       "env": {
         "CASELOOP_BASE_URL": "http://localhost:8787",
-        "CASELOOP_API_TOKEN": "cl_<64 个小写十六进制字符>"
+        "CASELOOP_API_TOKEN": "cl_<64 个小写十六进制字符>",
+        "CASELOOP_API_PREFIX": "/v1"
       }
     }
   }
 }
 ```
 
-- MCP server 启动时读取 `GET /api/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线，例如 `cl_case_list`、`cl_snapshot_capture`。M6 共 49 个工具（M5 的 44 个 + `regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）。外部 Agent 可以拉取待归因列表、跑归因/回归、确认/拒绝，规格 :89 的「远程操作员」场景在 M5 起成立。
+- MCP server 启动时读取 `GET /v1/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线（camelCase 保持原样），例如 `cl_case_list`、`cl_snapshot_capture`、`cl_patrolRun_list`。A2.0 共 53 个工具（M6 的 49 个 + `case.summary` / `case.export` / `patrolRun.list` / `member.update`）。外部 Agent 可以拉取待归因列表、跑归因/回归、导出 case、确认/拒绝，规格 :89 的「远程操作员」场景成立。
 - MCP 使用 Bearer token，因此同样受 token scopes 与 trust 策略约束：token 没有对应 scope → `403 token_scope_denied`；调用默认 `confirm` 的动作 → `403 trust_requires_human`。需要 Agent 执行 confirm 类动作时，由管理员在 `/admin/trust` 把该动作改为 `auto`。
 - 注意：`cl_token_create` / `cl_token_list` / `cl_token_revoke` 是 session-only 动作；通过 Bearer API token 调用会返回 `403 session_required`，请在 Web UI 的「访问令牌」页创建/管理 token。
+- 可选 `CASELOOP_API_PREFIX`，默认 `/v1`；连接 A2.0 之前的服务端时设为 `/api`。
 - 可选 `CASELOOP_TIMEOUT_MS`，默认 `10000`。
 - worker 错误按 M1 envelope 映射为 `error: <code> (HTTP <status>)`；传输超时为 `error: timeout`。token 永远不会出现在错误信息中。
 - 也可以直接在终端运行 `CASELOOP_BASE_URL=... CASELOOP_API_TOKEN=... node packages/mcp/dist/index.js`，它会等待 stdin 上的 MCP JSON-RPC 消息。
 
-## 动作清单（M6）
+## 动作清单（A2.0）
 
-所有动作都可经 `POST /api/actions/:name` 调用；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 M6 结束时注册的全部动作（共 49 个，含 M1 的令牌/成员、M2 的 case/连接器/快照、M3 的 trust、M4 的巡检与 LLM Provider、M5 的归因与 Playbook、M6 的回归与 QueryJudge 集成动作）。
+所有动作都可经 `POST /v1/actions/:name` 调用（`/api` 是冻结别名）；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 A2.0 结束时注册的全部动作（共 53 个，含 M1 的令牌/成员、M2 的 case/连接器/快照、M3 的 trust、M4 的巡检与 LLM Provider、M5 的归因与 Playbook、M6 的回归与 QueryJudge 集成动作，以及 A2.0 的 summary/export/run history/member rename）。
 
 | 领域 | 动作 |
 | --- | --- |
 | 令牌 | `token.create`、`token.list`、`token.revoke` |
-| 成员 | `member.invite`、`member.list`、`member.resetPassword`、`member.disable` |
-| Case | `case.create`、`case.list`、`case.get`、`case.transition` |
+| 成员 | `member.invite`、`member.list`、`member.update`、`member.resetPassword`、`member.disable` |
+| Case | `case.create`、`case.list`、`case.get`、`case.transition`、`case.summary`、`case.export` |
 | 归因 | `case.submitAttribution`、`case.confirmAttribution`、`case.rejectAttribution`、`attribution.run`、`attribution.list` |
 | 连接器 | `connector.create`、`connector.list`、`connector.update`、`connector.delete`、`connector.test` |
 | 快照 | `snapshot.capture`、`snapshot.list`、`snapshot.get` |
 | Trust | `trust.list`、`trust.set` |
-| 巡检 | `patrol.openCase`、`patrolQuery.create`、`patrolQuery.list`、`patrolQuery.delete`、`patrolTask.create`、`patrolTask.list`、`patrolTask.get`、`patrolTask.update`、`patrolTask.delete`、`patrolTask.run`、`patrolHit.list` |
+| 巡检 | `patrol.openCase`、`patrolQuery.create`、`patrolQuery.list`、`patrolQuery.delete`、`patrolTask.create`、`patrolTask.list`、`patrolTask.get`、`patrolTask.update`、`patrolTask.delete`、`patrolTask.run`、`patrolHit.list`、`patrolRun.list` |
 | LLM Provider | `llmProvider.create`、`llmProvider.list`、`llmProvider.update`、`llmProvider.delete`、`llmProvider.test` |
 | Playbook | `playbook.get`、`playbook.update` |
 | 回归 | `regression.run`、`regression.list` |
@@ -541,7 +548,7 @@ pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker �
 
 6. 用 `case.*` scoped token 调 `connector.create` → 应返回 `403 token_scope_denied`；调 `case.list` 应成功。
 7. 用同一 scoped token 对一个已迁移到 `triaged`、已有归因提案的 case 调 `case.confirmAttribution` → 默认应返回 `403 trust_requires_human`。在 `/admin/trust` 把 `case.confirmAttribution` 切到 `auto` 后重试 → 成功并进入 `attributed`；切回 `confirm` 后再次确认会被拒绝。
-8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回动作的默认值与当前覆盖状态（M3 验收时为 24 个，M4 为 40 个，M5 为 44 个，M6 为 49 个）。
+8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回动作的默认值与当前覆盖状态（M3 验收时为 24 个，M4 为 40 个，M5 为 44 个，M6 为 49 个，A2.0 为 53 个）。
 
 ## 本地端到端走查（M4 验收）
 
@@ -615,7 +622,7 @@ M6 把「验证」与「复发」接进闭环：case 修好后自动重放原始
 
 ### 动作与 UI
 
-- 新增动作：`regression.run`、`regression.list`、`qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete`（动作总数 49）。
+- 新增动作：`regression.run`、`regression.list`、`qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete`（M6 动作总数 49；A2.0 另加 4 个，总数 53）。
 - 详情页回归卡片：run 状态/判定方式、仍命中的规则与详情、LLM 平均分/阈值/置信度/理由、降级原因、`passed → 等待人工确认关闭`、`failed → 已退回修复`、`error → reason 中文映射`；QJ 区展示 pending/failed/done 与指标。
 - `/admin/qj-integration`：服务地址、项目 ID、token（保存时必须重填）、判定模式、1/2 个 LLM 配置 ID，保存/删除/刷新。
 
@@ -643,7 +650,7 @@ M6 把「验证」与「复发」接进闭环：case 修好后自动重放原始
 - **上报后的快照是异步的**：`/report` 创建成功后立即跳转详情页，补全事件可能在几秒后才出现；无连接器时时间线记录 `enrichment_failed`，不会重试。
 - **Webhook 没有独立 token 类型**：复用 Bearer API token 与 scopes/trust，而不是另建一套 webhook 凭证。
 - **LLM 用途**：M4 消费者用 `purpose = "patrol"`，M5 用 `"attribution"`，M6 的 llm_diff 用 `"regression"`；`description` 仍预留给后续描述链路。
-- **巡检没有 run 历史页/动作**：run 状态与统计写入 `patrol_runs`（含 `llmError`、`truncated`），但 M4 只提供 `patrolHit.list` 与 `/patrol` 的最近命中；run 历史需直接查 D1。
+- **巡检 run 历史已补齐**：A2.0 起 `patrolRun.list` 与 `/patrol` 的运行历史区块覆盖 run 状态/统计；更早的 run 仍可按游标分页查看。
 - **归因只有单 playbook、无真实诊断端点**：v1 一个租户一个默认 playbook，只支持开关内置证据步骤；「换分词重放」「同义词命中查询」等真实诊断端点作为未来步骤类型预留，M5 不实现，也没有 playbook 编辑页面（用 `playbook.get/update` 或 MCP 配置）。
 - **归因必须有 LLM**：没有可用的 `purpose = "attribution"` provider 时 run 直接 failed，不产出空提案；这是有意的确定性语义（见「归因 Agent 与 Playbook」），不是降级为空结果。
 - **没有归因 run 历史动作/页面**：`attribution_runs` 的完整 `steps` 只在 D1；`case.get` 只暴露最近一次 run 的摘要，`attribution.list` 只返回提案行。

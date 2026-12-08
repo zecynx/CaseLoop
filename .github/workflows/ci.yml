@@ -22,6 +22,7 @@ jobs:
       - run: pnpm check:client-boundary:test
       - run: pnpm --filter @caseloop/core exec tsc --noEmit
       - run: pnpm --filter worker exec tsc --noEmit
+      - run: pnpm --filter @caseloop/api-client build
       - run: pnpm --filter ./packages/mcp build
       - run: pnpm --filter worker exec wrangler d1 migrations list DB --local
 
