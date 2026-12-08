@@ -5,12 +5,14 @@
   "type": "module",
   "packageManager": "pnpm@10.30.3",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "test": "pnpm -r test",
     "dev": "pnpm --filter worker dev",
     "deploy": "pnpm --filter worker run deploy",
-    "build:web": "pnpm --filter web build"
+    "build:web": "pnpm --filter web build",
+    "check:client-boundary": "node scripts/check-client-boundary.mjs",
+    "check:client-boundary:test": "node --test scripts/check-client-boundary.test.mjs"
   }
 }

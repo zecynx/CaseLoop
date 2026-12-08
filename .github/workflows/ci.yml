@@ -12,10 +12,18 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r test
+      - run: pnpm --filter @caseloop/core check:boundary
+      - run: pnpm --filter @caseloop/core check:boundary:test
+      - run: pnpm check:client-boundary
+      - run: pnpm check:client-boundary:test
+      - run: pnpm --filter @caseloop/core exec tsc --noEmit
+      - run: pnpm --filter worker exec tsc --noEmit
+      - run: pnpm --filter ./packages/mcp build
+      - run: pnpm --filter worker exec wrangler d1 migrations list DB --local
 
   build-web:
     runs-on: ubuntu-latest
@@ -24,7 +32,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web build
@@ -44,7 +52,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Check deployment secrets
