@@ -49,6 +49,22 @@ interface PatrolHit {
   createdAt: string;
 }
 
+interface PatrolRun {
+  id: string;
+  taskId: string;
+  taskName: string | null;
+  status: "running" | "completed" | "failed";
+  stats: unknown;
+  startedAt: string;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+interface PatrolRunListOutput {
+  rows: PatrolRun[];
+  nextCursor?: string;
+}
+
 interface ConnectorOption {
   id: string;
   name: string;
@@ -94,6 +110,13 @@ const tasks = ref<PatrolTask[]>([]);
 const connectors = ref<ConnectorOption[]>([]);
 const hits = ref<PatrolHit[]>([]);
 const layerFilter = ref<string | null>(null);
+
+const runs = ref<PatrolRun[]>([]);
+const runsNextCursor = ref<string | null>(null);
+const runsLoading = ref(false);
+const runTaskFilter = ref("");
+const runStatusFilter = ref("");
+const RUN_PAGE_SIZE = 20;
 
 const queryDraft = reactive({ query: "", layer: "" });
 const querySubmitting = ref(false);
@@ -145,6 +168,14 @@ const hitColumns = computed(() => [
   { key: "query", label: t("page.patrol.hits.columns.query") },
   { key: "detail", label: t("page.patrol.hits.columns.detail") },
   { key: "case", label: t("page.patrol.hits.columns.case") },
+]);
+
+const runColumns = computed(() => [
+  { key: "taskName", label: t("page.patrol.runs.columns.task") },
+  { key: "status", label: t("page.patrol.runs.columns.status") },
+  { key: "startedAt", label: t("page.patrol.runs.columns.startedAt") },
+  { key: "finishedAt", label: t("page.patrol.runs.columns.finishedAt") },
+  { key: "stats", label: t("page.patrol.runs.columns.stats") },
 ]);
 
 const layerOptions = computed(() => {
@@ -261,6 +292,66 @@ async function loadHits() {
   });
 }
 
+function runStats(run: PatrolRun): Record<string, unknown> {
+  return run.stats !== null &&
+    typeof run.stats === "object" &&
+    !Array.isArray(run.stats)
+    ? (run.stats as Record<string, unknown>)
+    : {};
+}
+
+function runStatsText(run: PatrolRun): string {
+  const stats = runStats(run);
+  const parts = [
+    `${t("page.patrol.runs.stats.queries")} ${String(stats.queries ?? 0)}`,
+    `${t("page.patrol.runs.stats.hits")} ${String(stats.hits ?? 0)}`,
+    `${t("page.patrol.runs.stats.cases")} ${String(stats.casesCreated ?? 0)}`,
+    `${t("page.patrol.runs.stats.errors")} ${String(stats.errors ?? 0)}`,
+  ];
+  if (stats.llmError) {
+    parts.push(`${t("page.patrol.runs.stats.llmError")} ${String(stats.llmError)}`);
+  }
+  if (stats.truncated) {
+    parts.push(
+      `${t("page.patrol.runs.stats.truncated")} ${String(stats.truncated)}`,
+    );
+  }
+  return parts.join(" · ");
+}
+
+function runStatusTone(
+  status: PatrolRun["status"],
+): "accent" | "success" | "danger" {
+  if (status === "completed") return "success";
+  if (status === "failed") return "danger";
+  return "accent";
+}
+
+async function loadRuns(reset: boolean) {
+  if (runsLoading.value) return;
+  runsLoading.value = true;
+  errorKey.value = null;
+  try {
+    const input: Record<string, unknown> = { limit: RUN_PAGE_SIZE };
+    if (runTaskFilter.value !== "") input.taskId = runTaskFilter.value;
+    if (runStatusFilter.value !== "") input.status = runStatusFilter.value;
+    if (!reset && runsNextCursor.value !== null) {
+      input.cursor = runsNextCursor.value;
+    }
+    const page = await apiAction<PatrolRunListOutput>("patrolRun.list", input);
+    runs.value = reset ? page.rows : [...runs.value, ...page.rows];
+    runsNextCursor.value = page.nextCursor ?? null;
+  } catch (error) {
+    errorKey.value = errorKeyFor(error);
+  } finally {
+    runsLoading.value = false;
+  }
+}
+
+function applyRunFilters() {
+  void loadRuns(true);
+}
+
 async function loadAll() {
   loading.value = true;
   errorKey.value = null;
@@ -271,6 +362,7 @@ async function loadAll() {
       loadTasks(),
       loadConnectors(),
       loadHits(),
+      loadRuns(true),
     ]);
   } catch (error) {
     errorKey.value = errorKeyFor(error);
@@ -366,6 +458,7 @@ async function runTask(task: PatrolTask) {
         : "page.patrol.notices.runNotEnqueued",
       result.enqueued ? "success" : "warning",
     );
+    void loadRuns(true);
   } catch (error) {
     errorKey.value = errorKeyFor(error);
   } finally {
@@ -807,6 +900,83 @@ onMounted(loadAll);
           </UiBadge>
         </template>
       </UiTable>
+    </UiCard>
+
+    <UiCard :title="t('page.patrol.runs.title')">
+      <p class="section-hint">{{ t("page.patrol.runs.subtitle") }}</p>
+
+      <div class="run-filters">
+        <label class="run-filter">
+          <span>{{ t("page.patrol.runs.filters.task") }}</span>
+          <select
+            v-model="runTaskFilter"
+            class="ui-select"
+            :disabled="runsLoading"
+            @change="applyRunFilters"
+          >
+            <option value="">{{ t("page.patrol.runs.filters.allTasks") }}</option>
+            <option v-for="task in tasks" :key="task.id" :value="task.id">
+              {{ task.name }}
+            </option>
+          </select>
+        </label>
+        <label class="run-filter">
+          <span>{{ t("page.patrol.runs.filters.status") }}</span>
+          <select
+            v-model="runStatusFilter"
+            class="ui-select"
+            :disabled="runsLoading"
+            @change="applyRunFilters"
+          >
+            <option value="">{{ t("page.patrol.runs.filters.allStatuses") }}</option>
+            <option value="running">{{ t("page.patrol.runs.status.running") }}</option>
+            <option value="completed">{{ t("page.patrol.runs.status.completed") }}</option>
+            <option value="failed">{{ t("page.patrol.runs.status.failed") }}</option>
+          </select>
+        </label>
+      </div>
+
+      <UiTable
+        :columns="runColumns"
+        :rows="runs"
+        :empty-text="
+          runsLoading
+            ? t('page.patrol.runs.loading')
+            : t('page.patrol.runs.empty')
+        "
+      >
+        <template #cell-taskName="{ row }">
+          {{ row.taskName ?? row.taskId }}
+        </template>
+        <template #cell-status="{ value }">
+          <UiBadge
+            :tone="runStatusTone(value as PatrolRun['status'])"
+          >
+            {{ t(`page.patrol.runs.status.${value}`) }}
+          </UiBadge>
+        </template>
+        <template #cell-startedAt="{ value }">
+          {{ formatDate(String(value)) }}
+        </template>
+        <template #cell-finishedAt="{ value }">
+          {{ value === null ? "—" : formatDate(String(value)) }}
+        </template>
+        <template #cell-stats="{ row }">
+          <span class="run-stats">
+            {{ runStatsText(row as unknown as PatrolRun) }}
+          </span>
+        </template>
+      </UiTable>
+
+      <div v-if="runsNextCursor !== null" class="run-more">
+        <UiButton
+          variant="secondary"
+          :disabled="runsLoading"
+          @click="loadRuns(false)"
+        >
+          {{ t("page.patrol.runs.loadMore") }}
+        </UiButton>
+      </div>
     </UiCard>
 
     <Teleport to="body">
@@ -1318,6 +1488,30 @@ onMounted(loadAll);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.9rem;
+}
+
+.run-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.run-filter {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+}
+
+.run-stats {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.run-more {
+  margin-top: 0.75rem;
 }
 
 @media (max-width: 720px) {

@@ -52,6 +52,7 @@ import {
   updatePatrolTaskAction,
 } from "./patrol";
 import { getPlaybookAction, updatePlaybookAction } from "./playbook";
+import { listPatrolRunsAction } from "./patrol-runs";
 import {
   listRegressionRunsAction,
   runRegressionAction,
@@ -99,6 +100,7 @@ registerAction(updatePatrolTaskAction);
 registerAction(deletePatrolTaskAction);
 registerAction(runPatrolTaskAction);
 registerAction(listPatrolHitsAction);
+registerAction(listPatrolRunsAction);
 registerAction(submitAttributionAction);
 registerAction(confirmAttributionAction);
 registerAction(rejectAttributionAction);
