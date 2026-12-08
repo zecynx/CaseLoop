@@ -125,4 +125,40 @@ describe("case reporting", () => {
     expect(audit).toHaveLength(1);
     expect(audit[0]?.detail).toContain('"rowCount":2');
   });
+
+  it("treats a date-only `to` as the inclusive end of that UTC day", async () => {
+    await db.delete(cases);
+    await db.insert(cases).values([
+      {
+        ...seedCase("d1", tenantId, "new", "medium", "manual"),
+        createdAt: new Date("2026-12-08T12:00:00Z"),
+      },
+      {
+        ...seedCase("d2", tenantId, "new", "medium", "manual"),
+        createdAt: new Date("2026-12-09T00:00:00Z"),
+      },
+    ]);
+
+    const output = (await dispatchAction(
+      { db, services: {} },
+      memberActor,
+      "case.export",
+      { from: "2026-12-08", to: "2026-12-08" },
+    )) as { content: string; rowCount: number };
+
+    expect(output.rowCount).toBe(1);
+    expect(output.content).toContain("query-d1");
+    expect(output.content).not.toContain("query-d2");
+  });
+
+  it("rejects a from date after the to date", async () => {
+    const error = await dispatchAction(
+      { db, services: {} },
+      memberActor,
+      "case.export",
+      { from: "2026-12-09", to: "2026-12-08" },
+    ).catch((thrown: unknown) => thrown);
+
+    expect(error).toMatchObject({ status: 400, code: "invalid_params" });
+  });
 });

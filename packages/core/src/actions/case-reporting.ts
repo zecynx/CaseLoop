@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lt, lte, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { buildCsv } from "../domain/csv";
 import type {
@@ -8,7 +8,7 @@ import type {
 } from "../db/schema";
 import { attributions, cases } from "../db/schema";
 import { caseReadPermission } from "./case";
-import { defineAction } from "./types";
+import { ActionError, defineAction } from "./types";
 
 const CASE_STATUSES = [
   "new",
@@ -47,6 +47,17 @@ export interface CaseSummary {
 
 function emptyCounts<K extends string>(keys: readonly K[]): Record<K, number> {
   return Object.fromEntries(keys.map((key) => [key, 0])) as Record<K, number>;
+}
+
+/** A date-only filter (`YYYY-MM-DD`) means the whole UTC day, not midnight. */
+function isDateOnly(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function nextUtcDay(value: Date): Date {
+  const next = new Date(value.getTime());
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next;
 }
 
 const summaryInput = z.object({});
@@ -200,11 +211,26 @@ export const caseExportAction = defineAction<
     if (input.severity !== undefined) {
       conditions.push(eq(cases.severity, input.severity));
     }
-    if (input.from !== undefined) {
-      conditions.push(gte(cases.createdAt, new Date(input.from)));
+    const from = input.from === undefined ? undefined : new Date(input.from);
+    const to = input.to === undefined ? undefined : new Date(input.to);
+    const toExclusive =
+      to !== undefined && input.to !== undefined && isDateOnly(input.to)
+        ? nextUtcDay(to)
+        : undefined;
+
+    if (from !== undefined && to !== undefined) {
+      const upper = toExclusive ?? to;
+      if (toExclusive !== undefined ? from >= upper : from > upper) {
+        throw new ActionError(400, "invalid_params");
+      }
     }
-    if (input.to !== undefined) {
-      conditions.push(lte(cases.createdAt, new Date(input.to)));
+    if (from !== undefined) {
+      conditions.push(gte(cases.createdAt, from));
+    }
+    if (toExclusive !== undefined) {
+      conditions.push(lt(cases.createdAt, toExclusive));
+    } else if (to !== undefined) {
+      conditions.push(lte(cases.createdAt, to));
     }
 
     const maxRows = input.maxRows ?? 5000;
