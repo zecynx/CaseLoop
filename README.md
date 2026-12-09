@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；动作总数为 53。当前没有在线 demo，按下方「快速开始」在本地或自己的 Cloudflare 账号运行。
+> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；动作总数为 53。A2.1 把 Hono 路由与运行时服务迁入 core，新增 Node 22 + SQLite 自部署运行时（持久化 `queue_jobs` 队列、进程内 cron 调度器、静态托管）、根级 Dockerfile、`cl` 命令行客户端与 Docker CI smoke；Cloudflare Worker 保留为官方 demo/可选部署。当前没有在线 demo，按下方「快速开始」用 Docker 或源码自部署。
 
 ## 产品定位
 
@@ -58,17 +58,82 @@ Webhook ──────┘                                       ├─ zod �
 | 路径 | 职责 |
 | --- | --- |
 | `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 53 个动作、认证原语、连接器、快照/巡检/归因/回归消费者、QueryJudge 客户端、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
-| `packages/worker` | Cloudflare 适配层：Hono 路由、D1/KV/Queues/AI/ASSETS binding、Argon2 密码哈希、队列与 scheduled 入口；A1 期间保留兼容 shim |
-| `packages/api-client` | 零运行时依赖的类型化 action HTTP 客户端；MCP 与后续 CLI 共用 |
+| `packages/worker` | Cloudflare 适配层：D1/KV/Queues/AI/ASSETS binding、Argon2 密码哈希、队列与 scheduled 入口；HTTP 路由来自 core |
+| `packages/server` | Node 22 自部署运行时：better-sqlite3、SQLite 会话、`queue_jobs` 持久化队列、进程内 cron 调度器与静态托管；复用 core HTTP app |
+| `packages/api-client` | 零运行时依赖的类型化 action HTTP 客户端；Web、MCP 与 CLI 共用 |
+| `packages/cli` | `cl` 命令行客户端：配置、case 列表/创建/迁移、巡检触发、回归、CSV 导出；基于 api-client |
 | `packages/web` | Vue 3 + Vite + Pinia + vue-i18n（中文优先）的 Web UI：Dashboard、台账、详情（含归因与回归卡片）、上报、巡检管理与 run 历史、连接器 / LLM Provider / QueryJudge 集成 / 信任策略 / 令牌设置 |
 | `packages/mcp` | stdio MCP server：从 `/actions/meta` 生成 `cl_*` 工具，基于 api-client |
 | `docs` | 设计文档与实施计划 |
 
-> **A1 过渡结构**：`packages/worker` 中带 `// A1 compatibility shim; remove in A2.` 的文件只做转导出或旧签名适配，不含业务逻辑；新代码应直接从 `@caseloop/core/*` 导入。schema 变更后运行 `pnpm --filter @caseloop/core db:generate`，迁移生成到 `packages/core/drizzle`。
+> **平台边界**：`packages/core` 只使用 Drizzle/zod/WebCrypto/fetch，不出现 Cloudflare 绑定；`packages/worker` 与 `packages/server` 各自提供 `CoreServices` 适配。schema 变更后运行 `pnpm --filter @caseloop/core db:generate`，迁移生成到 `packages/core/drizzle`，两个运行时共用同一套迁移。
 
-## 快速开始
+## 快速开始（Docker，推荐）
 
-前置：Node.js ≥ 20（Vite 7 实际要求 20.19+）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。本地开发使用 Miniflare 模拟的 D1 / KV，平台本身不需要联网；连接器测试与快照会访问你配置的搜索 endpoint。
+前置：Docker。镜像内置 Node 22、构建好的 Web UI、服务端与 SQLite 迁移，宿主机不需要安装 Node、pnpm 或 Cloudflare CLI。
+
+```bash
+docker build -t caseloop:latest .
+
+docker run -d --name caseloop \
+  -p 3000:3000 \
+  -v caseloop-data:/data \
+  -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+  -e COOKIE_SECURE=false \
+  caseloop:latest
+
+curl -fsS http://127.0.0.1:3000/api/health   # {"ok":true}
+```
+
+打开 <http://localhost:3000>。首次访问会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
+
+- `-v caseloop-data:/data` 是唯一需要持久化的卷：SQLite 数据库、会话与 `queue_jobs` 队列都在 `/data`。容器重启或换新镜像时复用同一卷即可保留数据；删除卷等于删除全部业务数据。
+- `COOKIE_SECURE=false` 仅用于本机或可信内网直接 HTTP 访问。公网请放在 HTTPS 反向代理后，并去掉该变量（默认 `true`，只接受 HTTPS 会话 cookie）。
+- `CREDENTIAL_KEY` 是连接器凭据、LLM provider apiKey 与 QueryJudge token 的 AES-256-GCM 主密钥，必须是 32 字节（64 位 hex 或 44 位 base64）。请在首次启动前固定下来并安全备份；缺失或畸形时相关操作 fail-closed（`503 encryption_not_configured`），轮换不会自动重加密旧凭据。
+- 备份：先 `docker stop caseloop`，再复制卷内的 `caseloop.db`（以及可能存在的 `-wal` / `-shm` 文件）。升级：重新 `docker build`，删除旧容器后用同一个卷启动新容器。
+- 健康检查：`GET /api/health`；容器监听 `3000`，数据卷固定为 `/data`。
+
+### Node 环境变量
+
+Docker 镜像已设置下表的容器内路径；从源码运行时，默认值相对于 `packages/server` 工作目录。
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP 端口；`0` 表示由系统分配临时端口 |
+| `HOST` | `0.0.0.0` | 监听地址 |
+| `DATABASE_PATH` | 镜像 `/data/caseloop.db`；源码 `./data/caseloop.db` | SQLite 文件，父目录自动创建 |
+| `MIGRATIONS_DIR` | 镜像 `/app/drizzle`；源码 `../core/drizzle` | core Drizzle 迁移目录，启动时自动应用 |
+| `STATIC_DIR` | 镜像 `/app/public`；源码 `../web/dist` | Web UI 静态资源目录 |
+| `CREDENTIAL_KEY` | 无 | 凭据加密主密钥；缺失时连接器/LLM/QJ 凭据操作返回 `503` |
+| `COOKIE_SECURE` | `true` | 只有字面值 `false` 会关闭 Secure cookie（可信内网 HTTP） |
+| `QUEUE_CONCURRENCY` | `2` | 补全/巡检/归因/回归四类队列共享的并发上限 |
+
+### 从源码运行（Node 22）
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter web build
+pnpm --filter @caseloop/server build
+
+cd packages/server
+CREDENTIAL_KEY=$(openssl rand -hex 32) COOKIE_SECURE=false node dist/index.js
+# http://localhost:3000
+```
+
+停服务用 `Ctrl-C`（Node 会优雅关闭 HTTP、队列与 SQLite）。生产环境请用进程管理器或容器托管，并把 `CREDENTIAL_KEY` 与 `/data`（或源码运行时的 `packages/server/data`）纳入持久化/备份。
+
+### Node 运行时差异
+
+- **仅 SQLite**：Node server 面向单团队单机自部署，不提供 Postgres；`queue_jobs` 持久化队列与 SQLite 会话表都在同一个数据库文件里。
+- **不做 D1 → SQLite 数据迁移**：Node 从空库开始，启动时自动建表并应用迁移；已有 Cloudflare D1 数据需要自行导出/导入。
+- **LLM provider 只支持 `openai_compat`**：`workers_ai` 类型在 Node 下没有 `AI` binding，运行时会按 `llm_not_configured` 降级（巡检规则仍可工作；归因/LLM diff 会记录失败）。
+- **Cloudflare 专用能力不可用**：D1/KV/Queues/AI/ASSETS binding 只存在于 worker；Node 用 SQLite、进程内队列与静态目录替代。
+
+## 可选：Cloudflare 部署（官方 demo）
+
+Cloudflare Workers 是官方 demo/可选生产部署，与 Node 运行时共用同一套 core HTTP app、动作契约与 `/v1` API。只自部署时可跳过本节。
+
+前置：Node.js ≥ 22、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。本地开发使用 Miniflare 模拟的 D1 / KV，平台本身不需要联网；连接器测试与快照会访问你配置的搜索 endpoint。
 
 ```bash
 # 1. 安装依赖
@@ -397,6 +462,60 @@ Trust 策略回答「这个动作是否必须由人类执行」。有效值 = �
 
 在 Web UI 的「访问令牌」页创建 token 时可用逗号分隔输入 scopes（留空 = 全部）；API 调用 `token.create` 时传 `{"scopes":["case.*"]}`，`token.list` 回读规范化后的数组。`token.create` / `token.list` / `token.revoke` 本身是 session-only 动作，不能用一个 API token 去管理另一个 API token。
 
+## HTTP API、api-client 与 CLI
+
+### `/v1` 与 `/api`
+
+- `POST /v1/actions/:name` 是正式动作 API；`/api` 是**冻结别名**，路由、输入输出与错误信封完全一致，已有 webhook/客户端不需要改动。
+- `GET /v1/actions/meta`（或 `/api/actions/meta`）返回动作注册表与 JSON Schema，MCP 工具由此生成。
+- 健康检查：`GET /v1/health` 与 `GET /api/health` 都返回 `{"ok":true}`。
+- Webhook 继续使用 `POST /api/webhooks/report`（`/v1/webhooks/report` 也可用）。
+- 错误统一为 `{"error":"<code>"}`；校验失败附带 `issues`，见各动作说明。
+
+### `@caseloop/api-client`
+
+零运行时依赖的类型化 HTTP 客户端，Web、MCP 与 CLI 共用：
+
+```bash
+pnpm --filter @caseloop/api-client build
+```
+
+```ts
+import { createClient } from "@caseloop/api-client";
+
+const client = createClient({
+  baseUrl: "http://localhost:3000",
+  token: "cl_...",
+  // apiPrefix 默认 "/v1"；连接 A2.0 之前的服务端时设为 "/api"
+});
+const cases = await client.case.list({ status: "new" });
+```
+
+通用动作可走 `client.request("patrolTask.run", { id })`；`ApiError` 暴露 `status`、`code` 与可选 `issues`，超时为 `code: "timeout"`。
+
+### CLI `cl`
+
+`packages/cli` 的 bin 名为 `cl`（构建产物 `packages/cli/dist/index.js`，可执行）。构建后把 `packages/cli/dist` 加入 PATH 或创建软链即可直接运行 `cl`；也可以 `node packages/cli/dist/index.js`。
+
+```bash
+pnpm --filter @caseloop/cli build
+
+cl config set --base-url http://localhost:3000 --token cl_...
+cl config show                 # token 只显示 <redacted>
+cl case list
+cl case create --query "蓝牙耳机 延迟" --severity high
+cl case get <caseId>
+cl case transition <caseId> --to triaged
+cl patrol run <taskId>
+cl regression run <caseId>
+cl regression list <caseId>
+cl export cases -o cases.csv   # CSV 带 UTF-8 BOM，Excel 可直接打开
+```
+
+- 配置优先级：flags > 环境变量 > `$XDG_CONFIG_HOME/caseloop/config.json`（默认 `~/.config/caseloop/config.json`，权限 `0600`）。
+- 环境变量：`CASELOOP_BASE_URL`、`CASELOOP_API_TOKEN`、`CASELOOP_API_PREFIX`（默认 `/v1`）、`CASELOOP_TIMEOUT_MS`（默认 `10000`）。
+- 退出码：`0` 成功、`1` API/网络错误、`2` 用法或配置错误；错误信息与输出都会脱敏 token。
+
 ## MCP Server
 
 `packages/mcp` 是私有 workspace 包，**不能用 `npx` 从 npm 安装**；请先构建，再让 MCP 客户端用 `node` 直接启动 `dist/index.js`。
@@ -452,9 +571,9 @@ pnpm --filter ./packages/mcp build
 | 回归 | `regression.run`、`regression.list` |
 | QueryJudge | `qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete` |
 
-## 部署
+## Cloudflare 生产部署（可选）
 
-首次上线时，先创建补全、巡检、归因与回归四个队列，再在 Worker 部署完成后、开始使用连接器之前，写入生产凭据加密 key（不要复用本地 key）：
+Node/Docker 自部署见上方「快速开始」；以下命令只适用于 Cloudflare Worker。首次上线时，先创建补全、巡检、归因与回归四个队列，再在 Worker 部署完成后、开始使用连接器之前，写入生产凭据加密 key（不要复用本地 key）：
 
 ```bash
 pnpm --filter worker exec wrangler queues create case-enrich
@@ -520,10 +639,21 @@ git push origin v0.1.0
 ## 开发与验证
 
 ```bash
-pnpm -r test                                                   # core + worker + web + mcp 全量测试
-pnpm --filter web build                                        # 前端产物
+pnpm -r test                                                   # core + server + worker + web + api-client + cli + mcp
+pnpm --filter @caseloop/core exec tsc --noEmit                 # core 类型
+pnpm --filter worker exec tsc --noEmit                         # Cloudflare 适配层类型
+pnpm --filter @caseloop/server exec tsc --noEmit               # Node 运行时类型
+pnpm --filter @caseloop/api-client build                       # 共享客户端
+pnpm --filter @caseloop/cli build                              # CLI (dist/index.js)
 pnpm --filter ./packages/mcp build                             # MCP 产物 (dist/index.js)
-pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker 打包与 bindings
+pnpm --filter web build                                        # 前端产物
+pnpm --filter @caseloop/core check:boundary                    # core 平台边界
+pnpm check:client-boundary                                     # 客户端包边界
+pnpm --filter worker exec wrangler deploy --dry-run            # 检查 worker 打包与 bindings（需要 web dist）
+docker build -t caseloop:test .                                # Node/Docker 镜像
+docker run -d --rm -p 3100:3000 -v caseloop-test-data:/data \
+  -e CREDENTIAL_KEY=$(openssl rand -hex 32) caseloop:test
+curl -fsS http://127.0.0.1:3100/api/health                     # {"ok":true}
 ```
 
 ## 本地端到端走查（M3 验收）

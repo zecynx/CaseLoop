@@ -22,9 +22,44 @@ jobs:
       - run: pnpm check:client-boundary:test
       - run: pnpm --filter @caseloop/core exec tsc --noEmit
       - run: pnpm --filter worker exec tsc --noEmit
+      - run: pnpm --filter @caseloop/server exec tsc --noEmit
       - run: pnpm --filter @caseloop/api-client build
+      - run: pnpm --filter @caseloop/cli build
       - run: pnpm --filter ./packages/mcp build
+      - run: pnpm --filter web build
+      - run: pnpm --filter worker exec wrangler deploy --dry-run
       - run: pnpm --filter worker exec wrangler d1 migrations list DB --local
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t caseloop:ci .
+      - name: Run container and check /api/health
+        run: |
+          docker run -d --name caseloop-ci \
+            -p 3100:3000 \
+            -v caseloop-ci-data:/data \
+            -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+            caseloop:ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3100/api/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::container did not become healthy"
+          exit 1
+      - name: Container logs
+        if: always()
+        run: docker logs caseloop-ci || true
+      - name: Cleanup
+        if: always()
+        run: |
+          docker rm -f caseloop-ci || true
+          docker volume rm caseloop-ci-data || true
 
   build-web:
     runs-on: ubuntu-latest
