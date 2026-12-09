@@ -391,6 +391,36 @@ export const qjIntegrations = sqliteTable("qj_integrations", {
   updatedAt: updatedAt(),
 });
 
+/** Node runtime's durable job queue; unused (empty) on Cloudflare Queues. */
+export const queueJobs = sqliteTable(
+  "queue_jobs",
+  {
+    id: text("id").primaryKey(),
+    queue: text("queue", {
+      enum: [
+        "case-enrich",
+        "case-patrol",
+        "case-attribution",
+        "case-regression",
+      ],
+    }).notNull(),
+    body: text("body").notNull(),
+    status: text("status", {
+      enum: ["pending", "running", "done", "failed"],
+    })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    availableAt: integer("available_at", { mode: "timestamp" }).notNull(),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("queue_jobs_status_available_idx").on(t.status, t.availableAt),
+  ],
+);
+
 export type AttributionRunStatus = "running" | "completed" | "failed";
 
 export const attributionRuns = sqliteTable(
