@@ -24,6 +24,14 @@ const memberActor: Actor = {
   scopes: ["*"],
 };
 
+const runStats = (input: unknown, actor: Actor = memberActor) =>
+  dispatchAction(
+    { db, services: {}, passwords: passwordHasher },
+    actor,
+    "case.statsByVariant",
+    input,
+  ) as Promise<CaseStatsByVariantOutput>;
+
 function seedCase(
   id: string,
   tenant: string,
@@ -335,5 +343,23 @@ describe("case reporting", () => {
     await expect(
       runStats({}, { ...tokenActor, scopes: ["case.list"] }),
     ).rejects.toMatchObject({ status: 403, code: "token_scope_denied" });
+  });
+
+  it("bounds variantIds to stay under D1's bound-parameter limit", async () => {
+    await db.delete(cases);
+    await db.insert(cases).values(
+      seedCase("s1", tenantId, "new", "high", "manual"),
+    );
+
+    const tooMany = Array.from({ length: 81 }, (_, index) => `v${index}`);
+    await expect(runStats({ variantIds: tooMany })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_params",
+    });
+
+    const atLimit = Array.from({ length: 80 }, (_, index) => `v${index}`);
+    const accepted = await runStats({ variantIds: atLimit });
+    expect(accepted.variants).toEqual([]);
+    expect(accepted.untagged.total).toBe(0);
   });
 });

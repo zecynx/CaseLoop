@@ -172,12 +172,14 @@ handler 增加 `eq(cases.variantId, input.variantId)` / `eq(cases.variantKey, in
 {
   from?: string;           // ISO 时间或 YYYY-MM-DD；按 createdAt 过滤
   to?: string;             // 同上；含端点；date-only 覆盖整个 UTC 日
-  variantIds?: string[];   // 1..200 个，每个 1..200 字符
+  variantIds?: string[];   // 1..80 个，每个 1..200 字符
   statuses?: CaseStatus[]; // 1..7 个；按当前状态过滤
   openOnly?: boolean;      // true 时排除 closed（reopened 仍算 open）
   severity?: CaseSeverity;
 }
 ```
+
+`variantIds` 上限为 80：D1 单条查询最多绑定 100 个参数，80 为租户、日期、`statuses`、`severity` 等其他过滤条件留出余量。
 
 `statuses` 与 `openOnly` 可同时使用，按 AND 组合；单状态查询用 `statuses: ["triaged"]`。两者都不传时统计全部状态。
 

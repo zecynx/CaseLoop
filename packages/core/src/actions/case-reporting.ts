@@ -301,13 +301,15 @@ export const caseExportAction = defineAction<
   },
 });
 
+const MAX_VARIANT_IDS = 80;
+
 const statsByVariantInput = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
   variantIds: z
     .array(z.string().trim().min(1).max(200))
     .min(1)
-    .max(200)
+    .max(MAX_VARIANT_IDS)
     .optional(),
   statuses: z.array(z.enum(CASE_STATUSES)).min(1).max(7).optional(),
   openOnly: z.boolean().optional(),
