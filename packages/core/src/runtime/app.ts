@@ -1,6 +1,10 @@
 import { Hono } from "hono";
+import { actionRoutes } from "../routes/actions";
+import { auditRoutes } from "../routes/audit";
 import { authRoutes, setupRoutes } from "../routes/auth";
+import { webhookRoutes } from "../routes/webhooks";
 import { type AppEnv, withServices } from "./context";
+import { sanitizeError } from "./errors";
 import type { CoreServices } from "./services";
 
 /**
@@ -16,7 +20,7 @@ export function createApp(
   const app = new Hono<AppEnv>();
   app.use("*", withServices(buildServices));
   app.onError((err, c) => {
-    console.error(err);
+    console.error(sanitizeError(err));
     return c.json({ error: "internal_server_error" }, 500);
   });
 
@@ -24,6 +28,9 @@ export function createApp(
   api.get("/health", (c) => c.json({ ok: true }));
   api.route("/auth", authRoutes);
   api.route("/setup", setupRoutes);
+  api.route("/actions", actionRoutes);
+  api.route("/webhooks", webhookRoutes);
+  api.route("/audit-logs", auditRoutes);
   app.route("/v1", api);
   app.route("/api", api);
   return app;
