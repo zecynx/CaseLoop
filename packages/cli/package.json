@@ -1,0 +1,29 @@
+{
+  "name": "@caseloop/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Thin command-line client for the CaseLoop action API.",
+  "bin": {
+    "cl": "./dist/index.js"
+  },
+  "main": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "prebuild": "pnpm --filter @caseloop/api-client build",
+    "build": "tsc && chmod +x dist/index.js",
+    "pretest": "pnpm --filter @caseloop/api-client build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@caseloop/api-client": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}
