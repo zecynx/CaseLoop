@@ -10,6 +10,8 @@ export type {
   CaseLoopClient,
   CaseSeverity,
   CaseSource,
+  CaseStatsByVariantInput,
+  CaseStatsByVariantOutput,
   CaseStatus,
   CaseSummary,
   ClientOptions,
@@ -18,4 +20,7 @@ export type {
   PatrolRunListOutput,
   RegressionRunDto,
   RequestOptions,
+  VariantSeverityCounts,
+  VariantStatsRow,
+  VariantStatusCounts,
 } from "./types.js";
