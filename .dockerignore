@@ -4,6 +4,10 @@ node_modules
 .git
 .wrangler
 data
+**/data
 docs
 .worktrees
 .superpowers
+**/*.db
+**/*.db-wal
+**/*.db-shm
