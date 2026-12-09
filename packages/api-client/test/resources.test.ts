@@ -31,6 +31,12 @@ describe("resources", () => {
       if (url.endsWith("/actions/case.export")) {
         return json({ rowCount: 0, content: "" });
       }
+      if (url.endsWith("/actions/case.statsByVariant")) {
+        return json({
+          variants: [],
+          untagged: { total: 0, byStatus: {}, bySeverity: {} },
+        });
+      }
       return json({ ok: true });
     });
     const client = createClient({
@@ -41,6 +47,7 @@ describe("resources", () => {
 
     await client.case.summary();
     await client.case.export({ status: "new" });
+    await client.case.statsByVariant({ openOnly: true, statuses: ["new"] });
     const actions = await client.meta();
 
     const calls = fetchMock.mock.calls.map(([input, init]) => ({
@@ -58,6 +65,11 @@ describe("resources", () => {
         url: "https://cl.example.com/v1/actions/case.export",
         method: "POST",
         body: JSON.stringify({ status: "new" }),
+      },
+      {
+        url: "https://cl.example.com/v1/actions/case.statsByVariant",
+        method: "POST",
+        body: JSON.stringify({ openOnly: true, statuses: ["new"] }),
       },
       {
         url: "https://cl.example.com/v1/actions/meta",

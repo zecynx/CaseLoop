@@ -158,6 +158,7 @@ export function createClient(options: ClientOptions): CaseLoopClient {
       create: (input) => request("case.create", input),
       transition: (input) => request("case.transition", input),
       summary: () => request("case.summary", {}),
+      statsByVariant: (input = {}) => request("case.statsByVariant", input),
       export: (input = {}) => request("case.export", input),
     },
     patrolTask: {

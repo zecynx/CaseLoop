@@ -18,6 +18,8 @@ export interface CaseDto {
   source: CaseSource;
   status: CaseStatus;
   severity: CaseSeverity;
+  variantId: string | null;
+  variantKey: string | null;
   assigneeId: string | null;
   currentAttributionId: string | null;
   recurrenceCount: number;
@@ -30,6 +32,8 @@ export interface CaseListInput {
   status?: CaseStatus;
   source?: CaseSource;
   severity?: CaseSeverity;
+  variantId?: string;
+  variantKey?: string;
   cursor?: string;
 }
 
@@ -44,6 +48,8 @@ export interface CaseCreateInput {
   description?: string;
   severity?: CaseSeverity;
   source?: CaseSource;
+  variantId?: string;
+  variantKey?: string;
 }
 
 export interface CaseSummary {
@@ -56,6 +62,53 @@ export interface CaseSummary {
   byStatus: Record<CaseStatus, number>;
   bySeverity: Record<CaseSeverity, number>;
   bySource: Record<CaseSource, number>;
+}
+
+export interface CaseStatsByVariantInput {
+  /** ISO timestamp or YYYY-MM-DD; filters by createdAt (inclusive). */
+  from?: string;
+  /** ISO timestamp or YYYY-MM-DD; filters by createdAt (inclusive). */
+  to?: string;
+  /** 1..80 ids; each 1..200 characters. */
+  variantIds?: string[];
+  statuses?: CaseStatus[];
+  /** When true, excludes "closed"; "reopened" still counts as open. */
+  openOnly?: boolean;
+  severity?: CaseSeverity;
+}
+
+export interface VariantStatusCounts {
+  new: number;
+  triaged: number;
+  attributed: number;
+  fixing: number;
+  pending_regression: number;
+  closed: number;
+  reopened: number;
+}
+
+export interface VariantSeverityCounts {
+  low: number;
+  medium: number;
+  high: number;
+  critical: number;
+}
+
+export interface VariantStatsRow {
+  variantId: string;
+  variantKey: string | null;
+  total: number;
+  byStatus: VariantStatusCounts;
+  bySeverity: VariantSeverityCounts;
+}
+
+export interface CaseStatsByVariantOutput {
+  variants: VariantStatsRow[];
+  untagged: {
+    total: number;
+    byStatus: VariantStatusCounts;
+    bySeverity: VariantSeverityCounts;
+  };
 }
 
 export interface CaseExportInput {
@@ -146,6 +199,9 @@ export interface CaseLoopClient {
     create(input: CaseCreateInput): Promise<CaseDto>;
     transition(input: { id: string; to: CaseStatus }): Promise<CaseDto>;
     summary(): Promise<CaseSummary>;
+    statsByVariant(
+      input?: CaseStatsByVariantInput,
+    ): Promise<CaseStatsByVariantOutput>;
     export(input?: CaseExportInput): Promise<CaseExportOutput>;
   };
   patrolTask: {
