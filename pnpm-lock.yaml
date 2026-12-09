@@ -73,6 +73,43 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@26.6.11)(happy-dom@20.14.6)(vite@7.3.8(@types/node@26.6.11)(tsx@4.23.15))
 
+  packages/server:
+    dependencies:
+      '@caseloop/core':
+        specifier: workspace:*
+        version: link:../core
+      '@hono/node-server':
+        specifier: ^2.1.11
+        version: 2.1.11(hono@4.13.23)
+      argon2-wasm-edge:
+        specifier: ^1.0.23
+        version: 1.0.23
+      better-sqlite3:
+        specifier: ^12.11.1
+        version: 12.11.1
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@cloudflare/workers-types@5.20261203.1)(@types/better-sqlite3@9.6.0)(better-sqlite3@12.11.1)
+    devDependencies:
+      '@types/better-sqlite3':
+        specifier: ^9.6.0
+        version: 9.6.0
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.7
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@22.20.7)(happy-dom@20.14.6)(vite@7.3.8(@types/node@22.20.7)(tsx@4.23.15))
+
   packages/web:
     dependencies:
       '@fontsource/ibm-plex-mono':
