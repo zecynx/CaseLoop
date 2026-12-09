@@ -6,7 +6,7 @@ import {
   readSession,
   readSessionWithRenewal,
   destroySession,
-} from "../src/auth/session";
+} from "@caseloop/core/auth/session";
 import type { Env } from "../src/env";
 
 const kv = (env as unknown as Env).SESSIONS;

@@ -1,9 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
-import { patrolRuns, patrolTasks } from "../src/db/schema";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { patrolRuns, patrolTasks } from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -83,7 +84,7 @@ describe("patrol run listing", () => {
     ]);
 
     const page1 = (await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "patrolRun.list",
       { limit: 2 },
@@ -97,7 +98,7 @@ describe("patrol run listing", () => {
     expect(page1.rows[0]?.id).toBe("run-a1");
 
     const page2 = (await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "patrolRun.list",
       { cursor: page1.nextCursor, limit: 2 },
@@ -106,7 +107,7 @@ describe("patrol run listing", () => {
     expect(page2.rows[0]?.id).toBe("run-b1");
 
     const failed = (await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "patrolRun.list",
       { status: "failed" },

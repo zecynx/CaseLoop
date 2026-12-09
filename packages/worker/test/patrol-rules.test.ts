@@ -1,11 +1,11 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import type { NormalizedItem } from "../src/connector/rest";
+import type { NormalizedItem } from "@caseloop/core/connector/rest";
 import {
   evaluateRules,
   PATROL_QUERY_CAP,
   type PatrolRuleConfig,
-} from "../src/domain/patrol-rules";
+} from "@caseloop/core/domain/patrol-rules";
 
 // ---------------------------------------------------------------------------
 // helpers

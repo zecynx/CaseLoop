@@ -3,8 +3,9 @@ import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { processRegressionMessage } from "@caseloop/core/regression/consumer";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
 import {
   auditLogs,
   caseEvents,
@@ -16,7 +17,7 @@ import {
   searchConnectors,
   snapshots,
   type CaseStatus,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env, RegressionQueueMessage } from "../src/env";
 import type { ActionServices, JobQueue } from "@caseloop/core/runtime/services";
 import type { NormalizedItem } from "@caseloop/core/connector/rest";
@@ -41,7 +42,12 @@ function action(
   input: unknown,
   services: ActionServices = { credentialKey: HEX_KEY },
 ): Promise<unknown> {
-  return dispatchAction({ db, services }, actor, name, input);
+  return dispatchAction(
+    { db, services, passwords: passwordHasher },
+    actor,
+    name,
+    input,
+  );
 }
 
 async function createConnector(): Promise<string> {

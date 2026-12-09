@@ -1,35 +1,26 @@
-// A1 compatibility wrapper; remove in A2.
+import { processAttributionMessage } from "@caseloop/core/attribution/consumer";
 import {
-  processEnrichMessage as coreProcessEnrichMessage,
+  processEnrichMessage,
   type EnrichMessageBody,
 } from "@caseloop/core/enrich/consumer";
-import { processAttributionMessage as coreProcessAttributionMessage } from "@caseloop/core/attribution/consumer";
-import { processPatrolMessage as coreProcessPatrolMessage } from "@caseloop/core/patrol/consumer";
-import { processRegressionMessage as coreProcessRegressionMessage } from "@caseloop/core/regression/consumer";
-import type { ActionServices } from "@caseloop/core/runtime/services";
-import { actionServices } from "../adapters/cloudflare/services";
-import { createDb } from "../db/client";
+import { processPatrolMessage } from "@caseloop/core/patrol/consumer";
+import { processRegressionMessage } from "@caseloop/core/regression/consumer";
+import {
+  actionServices,
+  type ActionServices,
+} from "@caseloop/core/runtime/services";
+import { buildServices } from "./adapters/cloudflare/services";
 import type {
   AttributionQueueMessage,
   Env,
   PatrolQueueMessage,
   RegressionQueueMessage,
-} from "../env";
+} from "./env";
 
-export type { EnrichMessageBody } from "@caseloop/core/enrich/consumer";
-
-/** Legacy env-shaped signature used by the existing tests. */
-export async function processEnrichMessage(
-  env: Env,
-  fetchFn: typeof fetch,
-  body: EnrichMessageBody,
-): Promise<void> {
-  await coreProcessEnrichMessage(
-    { db: createDb(env), services: actionServices(env), fetchFn },
-    body,
-  );
-}
-
+/**
+ * Worker queue adapter: routes each Cloudflare queue batch to the matching
+ * core consumer. Ack/retry semantics are unchanged from the A1 entrypoint.
+ */
 export async function handleQueue(
   batch: MessageBatch,
   env: Env,
@@ -37,13 +28,14 @@ export async function handleQueue(
 ): Promise<void> {
   void ctx;
 
-  const db = createDb(env);
-  const services: ActionServices = actionServices(env);
+  const runtime = buildServices(env);
+  const db = runtime.db;
+  const services: ActionServices = actionServices(runtime);
 
   if (batch.queue === "case-enrich") {
     for (const message of batch.messages) {
       try {
-        await coreProcessEnrichMessage(
+        await processEnrichMessage(
           { db, services, fetchFn: fetch },
           message.body as EnrichMessageBody,
         );
@@ -59,7 +51,7 @@ export async function handleQueue(
   if (batch.queue === "case-patrol") {
     for (const message of batch.messages) {
       try {
-        await coreProcessPatrolMessage(
+        await processPatrolMessage(
           { db, services, fetchFn: fetch },
           message.body as PatrolQueueMessage,
         );
@@ -75,7 +67,7 @@ export async function handleQueue(
   if (batch.queue === "case-attribution") {
     for (const message of batch.messages) {
       try {
-        await coreProcessAttributionMessage(
+        await processAttributionMessage(
           { db, services, fetchFn: fetch },
           message.body as AttributionQueueMessage,
         );
@@ -91,7 +83,7 @@ export async function handleQueue(
   if (batch.queue === "case-regression") {
     for (const message of batch.messages) {
       try {
-        await coreProcessRegressionMessage(
+        await processRegressionMessage(
           { db, services, fetchFn: fetch },
           message.body as RegressionQueueMessage,
         );

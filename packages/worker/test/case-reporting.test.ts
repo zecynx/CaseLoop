@@ -2,9 +2,10 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
-import { auditLogs, cases } from "../src/db/schema";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { auditLogs, cases } from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -56,7 +57,7 @@ describe("case reporting", () => {
     ]);
 
     const summary = (await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "case.summary",
       {},
@@ -106,7 +107,7 @@ describe("case reporting", () => {
     ]);
 
     const output = (await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "case.export",
       { maxRows: 2 },
@@ -140,7 +141,7 @@ describe("case reporting", () => {
     ]);
 
     const output = (await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "case.export",
       { from: "2026-12-08", to: "2026-12-08" },
@@ -153,7 +154,7 @@ describe("case reporting", () => {
 
   it("rejects a from date after the to date", async () => {
     const error = await dispatchAction(
-      { db, services: {} },
+      { db, services: {}, passwords: passwordHasher },
       memberActor,
       "case.export",
       { from: "2026-12-09", to: "2026-12-08" },

@@ -2,22 +2,23 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
 import {
   attributions,
   auditLogs,
   caseEvents,
   cases,
   trustPolicies,
-} from "../src/db/schema";
-import type { AttributionDto, CaseDto } from "../src/domain/case-machine";
+} from "@caseloop/core/db/schema";
+import type { AttributionDto, CaseDto } from "@caseloop/core/domain/case-machine";
 import type { Env } from "../src/env";
-import type { TrustRow } from "../src/actions/trust";
+import type { TrustRow } from "@caseloop/core/actions/trust";
 
 const testEnv = env as unknown as Env;
 const db = createDb(testEnv);
-const base = { db, kv: testEnv.SESSIONS };
+const base = { db, services: {}, passwords: passwordHasher };
 
 const tenantId = "tenant-trust-a";
 

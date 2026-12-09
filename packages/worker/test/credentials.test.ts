@@ -6,7 +6,7 @@ import {
   encryptCredential,
   loadCredentialKey,
   maskAuthConfig,
-} from "../src/crypto/credentials";
+} from "@caseloop/core/crypto/credentials";
 
 // Test-only dummy key material (32 bytes). Never assert on real secrets.
 const HEX_KEY =

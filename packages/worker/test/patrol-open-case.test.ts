@@ -2,21 +2,23 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import type { TrustRow } from "../src/actions/trust";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import type { TrustRow } from "@caseloop/core/actions/trust";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   auditLogs,
   caseEvents,
   cases,
   trustPolicies,
-} from "../src/db/schema";
-import type { CaseDto } from "../src/domain/case-machine";
+} from "@caseloop/core/db/schema";
+import type { CaseDto } from "@caseloop/core/domain/case-machine";
 import type { Env, EnrichQueueMessage } from "../src/env";
 
 const testEnv = env as unknown as Env;
 const db = createDb(testEnv);
-const base = { db, kv: testEnv.SESSIONS };
+const base = { db, services: {}, passwords: passwordHasher };
 
 const tenantId = "tenant-patrol-open";
 
@@ -103,7 +105,10 @@ describe("patrol.openCase", () => {
     ];
 
     const result = (await dispatchAction(
-      { ...base, env: { CASE_ENRICH: fakeEnrichQueue(sent) } },
+      {
+        ...base,
+        services: actionServices({ CASE_ENRICH: fakeEnrichQueue(sent) }),
+      },
       sessionActor,
       "patrol.openCase",
       {
@@ -156,7 +161,10 @@ describe("patrol.openCase", () => {
 
   it("dedupes onto an open case and appends patrol evidence", async () => {
     const sent: EnrichQueueMessage[] = [];
-    const actionDeps = { ...base, env: { CASE_ENRICH: fakeEnrichQueue(sent) } };
+    const actionDeps = {
+      ...base,
+      services: actionServices({ CASE_ENRICH: fakeEnrichQueue(sent) }),
+    };
 
     const existing = (await dispatchAction(actionDeps, sessionActor, "case.create", {
       query: "蓝牙耳机",

@@ -2,11 +2,13 @@
 import { describe, it, expect } from "vitest";
 import {
   API_TOKEN_PREFIX,
-  hashPassword,
-  verifyPassword,
   generateToken,
   hashApiToken,
-} from "../src/auth/crypto";
+} from "@caseloop/core/auth/token";
+import {
+  hashPassword,
+  verifyPassword,
+} from "../src/adapters/cloudflare/passwords";
 
 describe("crypto", () => {
   it("hashPassword/verifyPassword roundtrip", async () => {

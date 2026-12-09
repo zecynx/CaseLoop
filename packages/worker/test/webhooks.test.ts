@@ -11,8 +11,8 @@ import {
   API_TOKEN_PREFIX,
   generateToken,
   hashApiToken,
-} from "../src/auth/crypto";
-import { createDb } from "../src/db/client";
+} from "@caseloop/core/auth/token";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   apiTokens,
   attributions,
@@ -25,7 +25,7 @@ import {
   trustPolicies,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 import { sessionCookieOf } from "./helpers";
 

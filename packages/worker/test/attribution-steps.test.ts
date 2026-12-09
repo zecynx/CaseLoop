@@ -2,19 +2,19 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createDb } from "../src/db/client";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   attributions,
   caseEvents,
   cases,
   snapshots,
   type AttributionCategory,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import {
   runEvidenceSteps,
   type StepResult,
-} from "../src/domain/attribution-steps";
-import type { PlaybookStep, PlaybookStepType } from "../src/domain/playbook";
+} from "@caseloop/core/domain/attribution-steps";
+import type { PlaybookStep, PlaybookStepType } from "@caseloop/core/domain/playbook";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;

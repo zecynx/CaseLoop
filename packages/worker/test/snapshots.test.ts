@@ -2,18 +2,20 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import type { SnapshotDto } from "../src/actions/snapshot";
-import { runSnapshotRetention, SNAPSHOT_KEEP } from "../src/cron/cleanup";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import type { SnapshotDto } from "@caseloop/core/actions/snapshot";
+import { runSnapshotRetention, SNAPSHOT_KEEP } from "@caseloop/core/cron/cleanup";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   auditLogs,
   caseEvents,
   cases,
   searchConnectors,
   snapshots,
-} from "../src/db/schema";
-import type { CaseDto } from "../src/domain/case-machine";
+} from "@caseloop/core/db/schema";
+import type { CaseDto } from "@caseloop/core/domain/case-machine";
 import type { Env } from "../src/env";
 import { handleScheduled } from "../src/index";
 
@@ -47,8 +49,8 @@ function makeActor(
 function base(fetchFn?: typeof fetch) {
   return {
     db,
-    kv: testEnv.SESSIONS,
-    env: { CREDENTIAL_KEY: HEX_KEY },
+    services: actionServices({ CREDENTIAL_KEY: HEX_KEY }),
+    passwords: passwordHasher,
     fetchFn,
   };
 }

@@ -7,8 +7,8 @@ import {
 } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hashApiToken } from "../src/auth/crypto";
-import { createDb } from "../src/db/client";
+import { hashApiToken } from "@caseloop/core/auth/token";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   apiTokens,
   auditLogs,
@@ -16,7 +16,7 @@ import {
   setupState,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 import { sessionCookieOf } from "./helpers";
 

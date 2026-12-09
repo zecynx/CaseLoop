@@ -6,7 +6,7 @@ import {
   type D1Migration,
 } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createDb } from "../src/db/client";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   apiTokens,
   auditLogs,
@@ -14,7 +14,7 @@ import {
   setupState,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 import { sessionCookieOf } from "./helpers";
 

@@ -6,10 +6,10 @@ import {
   type D1Migration,
 } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { listActions } from "../src/actions";
-import { scopeAllows } from "../src/actions/dispatch";
-import { SCOPE_PATTERN } from "../src/actions/scopes";
-import { createDb } from "../src/db/client";
+import { listActions } from "@caseloop/core/actions/index";
+import { scopeAllows } from "@caseloop/core/actions/dispatch";
+import { SCOPE_PATTERN } from "@caseloop/core/actions/scopes";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   apiTokens,
   auditLogs,
@@ -17,7 +17,7 @@ import {
   setupState,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 import { sessionCookieOf } from "./helpers";
 

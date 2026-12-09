@@ -1,4 +1,4 @@
-import { SESSION_COOKIE } from "../src/middleware/auth";
+import { SESSION_COOKIE } from "@caseloop/core/middleware/auth";
 
 /** All Set-Cookie header values from a response, including multiple headers. */
 function setCookiesOf(res: Response): string[] {

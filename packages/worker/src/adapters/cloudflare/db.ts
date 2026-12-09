@@ -6,16 +6,16 @@ import {
   type DatabaseOperations,
   type DrizzleDb,
 } from "@caseloop/core/db/database";
+import * as schema from "@caseloop/core/db/schema";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import type { Env } from "../env";
-import * as schema from "./schema";
+import type { Env } from "../../env";
 
 export type { Database, DrizzleDb } from "@caseloop/core/db/database";
 
 /**
  * D1 adapter surface: the portable port plus the raw driver handle. The extra
- * `run`/`all` exist only so unmodified worker tests that annotated a handle as
- * `DrizzleDb` keep compiling during A1; core only ever sees `Database`.
+ * `run`/`all` exist only so worker tests that annotate a handle as `DrizzleDb`
+ * keep compiling; core only ever sees `Database`.
  */
 export type WorkerDatabase = Database & DrizzleDb;
 

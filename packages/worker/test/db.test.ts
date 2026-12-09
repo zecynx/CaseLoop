@@ -6,8 +6,8 @@ import {
 } from "cloudflare:test";
 import { beforeAll, describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb } from "../src/db/client";
-import { users, memberships, tenants, auditLogs } from "../src/db/schema";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { users, memberships, tenants, auditLogs } from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;

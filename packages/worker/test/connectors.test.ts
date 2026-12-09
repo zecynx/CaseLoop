@@ -2,16 +2,18 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { decryptAuthConfig } from "../src/actions/connector";
-import { createDb } from "../src/db/client";
-import type { DrizzleDb } from "../src/db/client";
-import { auditLogs, searchConnectors } from "../src/db/schema";
-import type { NormalizedItem } from "../src/connector/rest";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { decryptAuthConfig } from "@caseloop/core/actions/connector";
+import { createDb } from "../src/adapters/cloudflare/db";
+import type { DrizzleDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
+import { auditLogs, searchConnectors } from "@caseloop/core/db/schema";
+import type { NormalizedItem } from "@caseloop/core/connector/rest";
 import {
   encryptCredential,
   loadCredentialKey,
-} from "../src/crypto/credentials";
+} from "@caseloop/core/crypto/credentials";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -86,8 +88,8 @@ function base(
 ) {
   return {
     db,
-    kv: testEnv.SESSIONS,
-    env: overrides.env ?? { CREDENTIAL_KEY: HEX_KEY },
+    services: actionServices(overrides.env ?? { CREDENTIAL_KEY: HEX_KEY }),
+    passwords: passwordHasher,
     fetchFn: overrides.fetchFn,
   };
 }

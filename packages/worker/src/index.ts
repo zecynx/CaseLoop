@@ -1,78 +1,21 @@
-import { DrizzleQueryError } from "drizzle-orm/errors";
-import { Hono } from "hono";
-import { runSnapshotRetention } from "./cron/cleanup";
+import { runSnapshotRetention } from "@caseloop/core/cron/cleanup";
 import {
   dispatchDuePatrolTasks,
   PATROL_DISPATCH_CRON,
-} from "./cron/patrol-dispatch";
-import { createDb } from "./db/client";
-import { handleQueue } from "./enrich/consumer";
+} from "@caseloop/core/cron/patrol-dispatch";
+import { createApp } from "@caseloop/core/runtime/app";
+import { sanitizeError } from "@caseloop/core/runtime/errors";
+import { createDb } from "./adapters/cloudflare/db";
+import { buildServices } from "./adapters/cloudflare/services";
 import type { Env } from "./env";
-import type { AppEnv } from "./middleware/auth";
-import { actionRoutes } from "./routes/actions";
-import { auditRoutes } from "./routes/audit";
-import { authRoutes, setupRoutes } from "./routes/auth";
-import { webhookRoutes } from "./routes/webhooks";
+import { handleQueue } from "./queue";
 
-const app = new Hono<AppEnv>();
-
-/**
- * Drizzle bundles its error class per entry point, so a duplicated copy can
- * fail `instanceof` across module instances. Fall back to the constructor name.
- */
-function isDrizzleQueryError(
-  err: unknown,
-): err is Error & { query?: unknown; cause?: unknown } {
-  if (err instanceof DrizzleQueryError) return true;
-  if (!(err instanceof Error)) return false;
-  const constructorName = (err.constructor as { name?: string } | undefined)
-    ?.name;
-  return (
-    constructorName === "DrizzleQueryError" || err.name === "DrizzleQueryError"
-  );
-}
-
-/**
- * Strip DrizzleQueryError bound parameters before logging. The raw error's
- * message embeds `params: [...]`, which can contain API token hashes.
- */
-export function sanitizeError(err: unknown): unknown {
-  if (!isDrizzleQueryError(err)) return err;
-
-  const query = typeof err.query === "string" ? err.query : null;
-  const sanitized: Record<string, unknown> = {
-    name: "DrizzleQueryError",
-    message:
-      query === null
-        ? "Failed query (parameters redacted)"
-        : `Failed query: ${query}\nparams: [redacted]`,
-    query,
-  };
-
-  if (err.cause !== undefined && err.cause !== err) {
-    sanitized.cause = sanitizeError(err.cause);
-  }
-  return sanitized;
-}
-
-app.onError((err, c) => {
-  console.error(sanitizeError(err));
-  return c.json({ error: "internal_server_error" }, 500);
-});
-
-// One API app, two prefixes: /api is frozen for existing clients, /v1 is the
-// formal versioned surface used by api-client/MCP/CLI.
-const api = new Hono<AppEnv>();
-api.get("/health", (c) => c.json({ ok: true }));
-api.route("/auth", authRoutes);
-api.route("/setup", setupRoutes);
-api.route("/actions", actionRoutes);
-api.route("/webhooks", webhookRoutes);
-api.route("/audit-logs", auditRoutes);
-app.route("/api", api);
-app.route("/v1", api);
+const app = createApp((bindings) =>
+  buildServices(bindings as unknown as Env),
+);
 
 export { app };
+export { sanitizeError };
 
 /**
  * The only cron M2 registers; unknown crons are ignored silently.
@@ -97,7 +40,7 @@ export function handleScheduled(
       break;
     case PATROL_DISPATCH_CRON:
       ctx.waitUntil(
-        dispatchDuePatrolTasks(createDb(env), env).catch((error) =>
+        dispatchDuePatrolTasks(createDb(env), env.CASE_PATROL).catch((error) =>
           console.error(sanitizeError(error)),
         ),
       );
@@ -110,15 +53,14 @@ export function handleScheduled(
 
 /**
  * With Workers Static Assets, the Worker runs first for every request; assets
- * are only served when we explicitly delegate to `env.ASSETS.fetch`. The Hono
- * app owns `/api/*`; everything else (the built SPA and its fallback) is an
- * asset request.
+ * are only served when we explicitly delegate to `env.ASSETS.fetch`. The core
+ * Hono app owns `/api/*` and `/v1/*`; everything else is an asset request.
  */
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const path = new URL(request.url).pathname;
     if (path.startsWith("/api/") || path.startsWith("/v1/")) {
-      return app.fetch(request, env, ctx);
+      return app.fetch(request, env as unknown as Record<string, unknown>, ctx);
     }
     return env.ASSETS.fetch(request);
   },

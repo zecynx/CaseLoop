@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it, vi } from "vitest";
-import { CONNECTOR_PRESETS } from "../src/connector/presets";
+import { CONNECTOR_PRESETS } from "@caseloop/core/connector/presets";
 import {
   ConnectorError,
   fetchSearch,
@@ -13,7 +13,7 @@ import {
   type FetchSearchOpts,
   type RequestTpl,
   type ResponseMap,
-} from "../src/connector/rest";
+} from "@caseloop/core/connector/rest";
 
 // ---------------------------------------------------------------------------
 // helpers

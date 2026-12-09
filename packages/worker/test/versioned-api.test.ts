@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createDb } from "../src/db/client";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   auditLogs,
   apiTokens,
@@ -9,7 +9,7 @@ import {
   setupState,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 import { sessionCookieOf } from "./helpers";
 

@@ -3,8 +3,10 @@ import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { processRegressionMessage } from "@caseloop/core/regression/consumer";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   auditLogs,
   caseEvents,
@@ -16,9 +18,9 @@ import {
   searchConnectors,
   snapshots,
   type CaseStatus,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
-import { handleQueue } from "../src/enrich/consumer";
+import { handleQueue } from "../src/queue";
 import type { NormalizedItem } from "@caseloop/core/connector/rest";
 
 const testEnv = env as unknown as Env;
@@ -38,7 +40,11 @@ const actor: Actor = {
 
 function run(name: string, input: unknown): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: { CREDENTIAL_KEY: HEX_KEY } },
+    {
+      db,
+      services: actionServices({ CREDENTIAL_KEY: HEX_KEY }),
+      passwords: passwordHasher,
+    },
     actor,
     name,
     input,
@@ -47,7 +53,11 @@ function run(name: string, input: unknown): Promise<unknown> {
 
 async function createConnector(tenant = tenantId): Promise<string> {
   const result = (await dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: { CREDENTIAL_KEY: HEX_KEY } },
+    {
+      db,
+      services: actionServices({ CREDENTIAL_KEY: HEX_KEY }),
+      passwords: passwordHasher,
+    },
     { ...actor, tenantId: tenant },
     "connector.create",
     {
@@ -84,7 +94,11 @@ async function createPatrolProvider(
   purpose: "patrol" | "regression" = "patrol",
 ): Promise<void> {
   await dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: { CREDENTIAL_KEY: HEX_KEY } },
+    {
+      db,
+      services: actionServices({ CREDENTIAL_KEY: HEX_KEY }),
+      passwords: passwordHasher,
+    },
     { ...actor, tenantId: tenant },
     "llmProvider.create",
     {

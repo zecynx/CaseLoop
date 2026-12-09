@@ -7,17 +7,22 @@ import {
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DrizzleQueryError as RealDrizzleQueryError } from "drizzle-orm/errors";
-import { createDb } from "../src/db/client";
-import { auditLogs } from "../src/db/schema";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { auditLogs } from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
-import { ActionError, defineAction, type Actor } from "../src/actions/types";
-import { registerAction } from "../src/actions/registry";
-import { dispatchAction } from "../src/actions/dispatch";
+import {
+  ActionError,
+  defineAction,
+  type Actor,
+} from "@caseloop/core/actions/types";
+import { registerAction } from "@caseloop/core/actions/registry";
+import { dispatchAction } from "@caseloop/core/actions/dispatch";
 import { app, sanitizeError } from "../src/index";
 
 const testEnv = env as unknown as Env;
 const db = createDb(testEnv);
-const base = { db, kv: testEnv.SESSIONS };
+const base = { db, services: {}, passwords: passwordHasher };
 
 // Test-only mounts for the global onError envelope. Hono builds its matcher on
 // the first request, so these must be registered before any test runs.
@@ -170,7 +175,7 @@ describe("dispatchAction", () => {
 
     await expect(
       dispatchAction(
-        { db: brokenDb, kv: base.kv },
+        { db: brokenDb, services: {}, passwords: passwordHasher },
         adminActor,
         "echo.admin",
         { note: "x" },

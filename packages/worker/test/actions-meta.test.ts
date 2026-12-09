@@ -7,7 +7,7 @@ import {
 } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createDb } from "../src/db/client";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   apiTokens,
   auditLogs,
@@ -15,10 +15,10 @@ import {
   setupState,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
-import { registerAction } from "../src/actions";
-import { defineAction } from "../src/actions/types";
+import { registerAction } from "@caseloop/core/actions/index";
+import { defineAction } from "@caseloop/core/actions/types";
 import { sessionCookieOf } from "./helpers";
 
 const testEnv = env as unknown as Env;

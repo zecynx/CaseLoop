@@ -6,14 +6,16 @@ import {
   dispatchAction,
   type ActionEnvironment,
   type Actor,
-} from "../src/actions";
+} from "@caseloop/core/actions/index";
 import type {
   PatrolHitDto,
   PatrolQueryDto,
   PatrolTaskDto,
-} from "../src/actions/patrol";
-import type { TrustRow } from "../src/actions/trust";
-import { createDb } from "../src/db/client";
+} from "@caseloop/core/actions/patrol";
+import type { TrustRow } from "@caseloop/core/actions/trust";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   auditLogs,
   patrolHits,
@@ -22,7 +24,7 @@ import {
   patrolTasks,
   searchConnectors,
   trustPolicies,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env, PatrolQueueMessage } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -57,7 +59,7 @@ function run(
   env: ActionEnvironment = {},
 ): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, env },
+    { db, services: actionServices(env), passwords: passwordHasher },
     actor,
     name,
     input,

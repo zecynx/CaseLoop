@@ -13,7 +13,7 @@ import {
   REGRESSION_SYSTEM_PROMPT,
   type LlmProviderConfig,
   type LlmDeps,
-} from "../src/domain/llm";
+} from "@caseloop/core/domain/llm";
 
 // ---------------------------------------------------------------------------
 // helpers

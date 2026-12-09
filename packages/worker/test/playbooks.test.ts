@@ -2,16 +2,18 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
-import { auditLogs, playbooks } from "../src/db/schema";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
+import { auditLogs, playbooks } from "@caseloop/core/db/schema";
 import {
   DEFAULT_PLAYBOOK_STEPS,
   PLAYBOOK_STEP_TYPES,
   parsePlaybookSteps,
   playbookStepsSchema,
   type PlaybookStep,
-} from "../src/domain/playbook";
+} from "@caseloop/core/domain/playbook";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -45,7 +47,7 @@ function makeActor(
 
 function run(actor: Actor, name: string, input: unknown): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: {} },
+    { db, services: actionServices({}), passwords: passwordHasher },
     actor,
     name,
     input,

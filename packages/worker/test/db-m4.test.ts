@@ -6,14 +6,14 @@ import {
 } from "cloudflare:test";
 import { beforeAll, describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDb } from "../src/db/client";
+import { createDb } from "../src/adapters/cloudflare/db";
 import {
   llmProviders,
   patrolHits,
   patrolQueries,
   patrolRuns,
   patrolTasks,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;

@@ -7,9 +7,10 @@ import {
 } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { verifyPassword } from "../src/auth/crypto";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { verifyPassword } from "../src/adapters/cloudflare/passwords";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
 import {
   auditLogs,
   apiTokens,
@@ -17,7 +18,7 @@ import {
   setupState,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
 import { sessionCookieOf } from "./helpers";
 
@@ -395,9 +396,14 @@ describe("member actions", () => {
     };
 
     await expect(
-      dispatchAction({ db, kv: testEnv.SESSIONS }, actor, "member.disable", {
-        id: admin.id,
-      }),
+      dispatchAction(
+        { db, services: {}, passwords: passwordHasher },
+        actor,
+        "member.disable",
+        {
+          id: admin.id,
+        },
+      ),
     ).rejects.toMatchObject({
       status: 409,
       code: "cannot_disable_last_admin",

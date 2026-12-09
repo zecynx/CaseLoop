@@ -2,9 +2,11 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { dispatchDuePatrolTasks } from "../src/cron/patrol-dispatch";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { dispatchDuePatrolTasks } from "@caseloop/core/cron/patrol-dispatch";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   auditLogs,
   caseEvents,
@@ -17,11 +19,11 @@ import {
   searchConnectors,
   snapshots,
   trustPolicies,
-} from "../src/db/schema";
-import { PATROL_QUERY_CAP } from "../src/domain/patrol-rules";
-import { handleQueue } from "../src/enrich/consumer";
+} from "@caseloop/core/db/schema";
+import { PATROL_QUERY_CAP } from "@caseloop/core/domain/patrol-rules";
+import { handleQueue } from "../src/queue";
 import type { Env, PatrolQueueMessage } from "../src/env";
-import { processPatrolMessage } from "../src/patrol/consumer";
+import { processPatrolMessage } from "@caseloop/core/patrol/consumer";
 
 // Valid test-only key material; never asserted in a response or error.
 const HEX_KEY = "0123456789abcdef".repeat(4);
@@ -53,7 +55,7 @@ function run(
   },
 ): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: actionEnv },
+    { db, services: actionServices(actionEnv), passwords: passwordHasher },
     actor,
     name,
     input,
@@ -64,8 +66,8 @@ async function createConnector(tenant = tenantId): Promise<string> {
   const connector = (await dispatchAction(
     {
       db,
-      kv: testEnv.SESSIONS,
-      env: { CREDENTIAL_KEY: HEX_KEY },
+      services: actionServices({ CREDENTIAL_KEY: HEX_KEY }),
+      passwords: passwordHasher,
     },
     makeActor(tenant),
     "connector.create",
@@ -183,9 +185,8 @@ function stubFetch(
 async function deps(fetchFn: typeof fetch) {
   return {
     db,
-    env: agentEnv,
+    services: actionServices(agentEnv),
     fetchFn,
-    ai: agentEnv.AI,
   };
 }
 
@@ -278,7 +279,9 @@ describe("patrol dispatcher", () => {
       CASE_PATROL: fakePatrolQueue(sent),
     };
 
-    await expect(dispatchDuePatrolTasks(db, envWithQueue)).resolves.toBe(1);
+    await expect(
+      dispatchDuePatrolTasks(db, envWithQueue.CASE_PATROL),
+    ).resolves.toBe(1);
     expect(sent).toEqual([{ taskId: due, tenantId }]);
 
     const [dueRow] = await db
@@ -305,7 +308,9 @@ describe("patrol dispatcher", () => {
 
     // The optimistic update happened before enqueue, so an overlapping cron
     // tick sees the task as not due.
-    await expect(dispatchDuePatrolTasks(db, envWithQueue)).resolves.toBe(0);
+    await expect(
+      dispatchDuePatrolTasks(db, envWithQueue.CASE_PATROL),
+    ).resolves.toBe(0);
     expect(sent).toHaveLength(1);
   });
 
@@ -314,7 +319,7 @@ describe("patrol dispatcher", () => {
     const task = await seedTask({ nextRunAt: past });
 
     await expect(
-      dispatchDuePatrolTasks(db, { ...agentEnv, CASE_PATROL: undefined }),
+      dispatchDuePatrolTasks(db, undefined),
     ).resolves.toBe(0);
 
     const [row] = await db

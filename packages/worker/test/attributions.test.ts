@@ -6,9 +6,11 @@ import {
   dispatchAction,
   type ActionEnvironment,
   type Actor,
-} from "../src/actions";
-import type { TrustRow } from "../src/actions/trust";
-import { createDb } from "../src/db/client";
+} from "@caseloop/core/actions/index";
+import type { TrustRow } from "@caseloop/core/actions/trust";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   attributions,
   attributionRuns,
@@ -18,8 +20,8 @@ import {
   type AttributionCategory,
   type CaseStatus,
   type MembershipRole,
-} from "../src/db/schema";
-import type { AttributionDto, CaseDto } from "../src/domain/case-machine";
+} from "@caseloop/core/db/schema";
+import type { AttributionDto, CaseDto } from "@caseloop/core/domain/case-machine";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -50,7 +52,7 @@ function run(
   actionEnv: ActionEnvironment = {},
 ): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: actionEnv },
+    { db, services: actionServices(actionEnv), passwords: passwordHasher },
     actor,
     name,
     input,

@@ -2,9 +2,12 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { processAttributionMessage } from "../src/attribution/consumer";
-import { createDb, type DrizzleDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { processAttributionMessage } from "@caseloop/core/attribution/consumer";
+import { createDb } from "../src/adapters/cloudflare/db";
+import type { DrizzleDb, Database } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   attributions,
   attributionRuns,
@@ -14,9 +17,9 @@ import {
   llmProviders,
   playbooks,
   snapshots,
-} from "../src/db/schema";
-import type { PlaybookStep } from "../src/domain/playbook";
-import { handleQueue } from "../src/enrich/consumer";
+} from "@caseloop/core/db/schema";
+import type { PlaybookStep } from "@caseloop/core/domain/playbook";
+import { handleQueue } from "../src/queue";
 import type { AttributionQueueMessage, Env } from "../src/env";
 
 const HEX_KEY = "0123456789abcdef".repeat(4);
@@ -77,8 +80,8 @@ async function createLlmProvider(purpose = "attribution"): Promise<void> {
   await dispatchAction(
     {
       db,
-      kv: testEnv.SESSIONS,
-      env: { CREDENTIAL_KEY: HEX_KEY },
+      services: actionServices({ CREDENTIAL_KEY: HEX_KEY }),
+      passwords: passwordHasher,
     },
     makeActor(),
     "llmProvider.create",
@@ -167,7 +170,11 @@ const NO_EVIDENCE_STEPS: PlaybookStep[] = [
 ];
 
 async function deps(fetchFn: typeof fetch, overrideDb: DrizzleDb = db) {
-  return { db: overrideDb, env: agentEnv, fetchFn, ai: agentEnv.AI };
+  return {
+    db: overrideDb as unknown as Database,
+    services: actionServices(agentEnv),
+    fetchFn,
+  };
 }
 
 async function runsOf(caseId: string) {

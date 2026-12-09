@@ -2,20 +2,22 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { asc, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "../src/actions";
-import { createDb } from "../src/db/client";
+import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   auditLogs,
   caseEvents,
   cases,
   searchConnectors,
   snapshots,
-} from "../src/db/schema";
-import type { CaseDto } from "../src/domain/case-machine";
+} from "@caseloop/core/db/schema";
+import type { CaseDto } from "@caseloop/core/domain/case-machine";
 import {
   processEnrichMessage,
   type EnrichMessageBody,
-} from "../src/enrich/consumer";
+} from "@caseloop/core/enrich/consumer";
 import type { Env } from "../src/env";
 
 // Valid test-only key material; never asserted in a response or error.
@@ -56,10 +58,20 @@ function run(
   actionEnv: { CREDENTIAL_KEY: string } & Partial<Env> = baseEnv(),
 ): Promise<unknown> {
   return dispatchAction(
-    { db, kv: testEnv.SESSIONS, env: actionEnv },
+    { db, services: actionServices(actionEnv), passwords: passwordHasher },
     actor,
     name,
     input,
+  );
+}
+
+function processMessage(
+  fetchFn: typeof fetch,
+  body: EnrichMessageBody,
+): Promise<void> {
+  return processEnrichMessage(
+    { db, services: actionServices(agentEnv), fetchFn },
+    body,
   );
 }
 
@@ -160,7 +172,7 @@ describe("enrichment consumer", () => {
       }),
     );
 
-    await processEnrichMessage(agentEnv, fetchFn, {
+    await processMessage(fetchFn, {
       caseId: created.id,
       tenantId,
     });
@@ -212,8 +224,8 @@ describe("enrichment consumer", () => {
     });
 
     const body: EnrichMessageBody = { caseId: created.id, tenantId };
-    await processEnrichMessage(agentEnv, fetchFn, body);
-    await processEnrichMessage(agentEnv, fetchFn, body);
+    await processMessage(fetchFn, body);
+    await processMessage(fetchFn, body);
 
     expect(fetches).toBe(1);
     expect(
@@ -234,7 +246,7 @@ describe("enrichment consumer", () => {
     });
 
     await expect(
-      processEnrichMessage(agentEnv, fetchFn, {
+      processMessage(fetchFn, {
         caseId: created.id,
         tenantId,
       }),
@@ -264,7 +276,7 @@ describe("enrichment consumer", () => {
     });
 
     await expect(
-      processEnrichMessage(agentEnv, fetchFn, {
+      processMessage(fetchFn, {
         caseId: created.id,
         tenantId,
       }),
