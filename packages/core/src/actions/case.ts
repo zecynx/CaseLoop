@@ -264,7 +264,12 @@ export async function createCaseCore(
       caseId: existing.id,
       ...eventActor(actor),
       kind: "evidence",
-      payload: JSON.stringify({ deduped: true, query: input.query }),
+      payload: JSON.stringify({
+        deduped: true,
+        query: input.query,
+        ...(input.variantId === undefined ? {} : { variantId: input.variantId }),
+        ...(input.variantKey === undefined ? {} : { variantKey: input.variantKey }),
+      }),
       createdAt: now,
     }),
     tx

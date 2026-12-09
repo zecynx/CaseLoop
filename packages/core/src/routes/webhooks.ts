@@ -8,8 +8,8 @@ import { requireAuth } from "../middleware/auth";
 import { type AppEnv, services } from "../runtime/context";
 import { actionServices } from "../runtime/services";
 
-// Mirrors case.create's query/description/severity inputs, minus title and
-// source: a webhook report is always source="webhook".
+// Mirrors case.create's query/description/severity/variant inputs, minus title
+// and source: a webhook report is always source="webhook".
 const CASE_SEVERITIES = [
   "low",
   "medium",
@@ -21,6 +21,8 @@ const reportInput = z.object({
   query: z.string().trim().min(1).max(500),
   description: z.string().optional(),
   severity: z.enum(CASE_SEVERITIES).optional(),
+  variantId: z.string().trim().min(1).max(200).optional(),
+  variantKey: z.string().trim().min(1).max(200).optional(),
 });
 
 /** ActionError across duplicated bundles: fall back to the constructor name. */

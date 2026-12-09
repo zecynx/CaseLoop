@@ -96,4 +96,71 @@ describe("case variant tags", () => {
       createCase(actor, { query: "key only", variantKey: "B" }),
     ).rejects.toMatchObject({ status: 400, code: "invalid_params" });
   });
+
+  it("dedupe records the later variant in evidence without changing the case variant", async () => {
+    const actor = makeActor(actorTenant);
+
+    const first = await createCase(actor, {
+      query: "dedupe variant",
+      variantId: "exp-1:A",
+      variantKey: "A",
+    });
+    const second = await createCase(actor, {
+      query: "dedupe variant",
+      variantId: "exp-1:B",
+      variantKey: "B",
+    });
+    expect(second).toMatchObject({
+      id: first.id,
+      deduped: true,
+      variantId: "exp-1:A",
+      variantKey: "A",
+    });
+
+    const detail = await getCase(actor, first.id);
+    const evidence = detail.events?.find((event) => event.kind === "evidence");
+    expect(evidence?.payload).toEqual({
+      deduped: true,
+      query: "dedupe variant",
+      variantId: "exp-1:B",
+      variantKey: "B",
+    });
+  });
+
+  it("dedupe of an untagged case keeps it untagged and records the variant", async () => {
+    const actor = makeActor(actorTenant);
+
+    const first = await createCase(actor, { query: "untagged dedupe" });
+    const second = await createCase(actor, {
+      query: "untagged dedupe",
+      variantId: "exp-1:B",
+      variantKey: "B",
+    });
+    expect(second).toMatchObject({
+      id: first.id,
+      deduped: true,
+      variantId: null,
+      variantKey: null,
+    });
+    const detail = await getCase(actor, first.id);
+    expect(
+      detail.events?.find((event) => event.kind === "evidence")?.payload,
+    ).toEqual({
+      deduped: true,
+      query: "untagged dedupe",
+      variantId: "exp-1:B",
+      variantKey: "B",
+    });
+  });
+
+  it("dedupe without a variant keeps the legacy evidence payload", async () => {
+    const actor = makeActor(actorTenant);
+
+    const first = await createCase(actor, { query: "legacy dedupe" });
+    await createCase(actor, { query: "legacy dedupe" });
+    const detail = await getCase(actor, first.id);
+    expect(
+      detail.events?.find((event) => event.kind === "evidence")?.payload,
+    ).toEqual({ deduped: true, query: "legacy dedupe" });
+  });
 });

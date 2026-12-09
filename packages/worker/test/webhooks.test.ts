@@ -7,12 +7,15 @@ import {
 } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { dispatchAction } from "@caseloop/core/actions";
 import {
   API_TOKEN_PREFIX,
   generateToken,
   hashApiToken,
 } from "@caseloop/core/auth/token";
 import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import { actionServices } from "../src/adapters/cloudflare/services";
 import {
   apiTokens,
   attributions,
@@ -201,5 +204,56 @@ describe("webhook report", () => {
     expect(await response.json()).toEqual({ error: "forbidden" });
 
     expect(await db.select().from(cases)).toHaveLength(0);
+  });
+
+  it("persists variant tags and records them on dedupe", async () => {
+    const cookie = await registerAdmin();
+    const created = await createToken(cookie, "webhook-variant");
+
+    const first = await report(
+      {
+        query: "webhook variant",
+        variantId: "exp-1:B",
+        variantKey: "B",
+      },
+      bearer(created.token),
+    );
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { caseId: string };
+    const [row] = await db.select().from(cases).where(eq(cases.id, firstBody.caseId));
+    expect(row).toMatchObject({ variantId: "exp-1:B", variantKey: "B" });
+
+    const second = await report(
+      { query: "webhook variant", variantId: "exp-2:B", variantKey: "B" },
+      bearer(created.token),
+    );
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({
+      caseId: firstBody.caseId,
+      deduped: true,
+    });
+
+    const detail = await dispatchAction(
+      { db, services: actionServices(testEnv), passwords: passwordHasher },
+      { type: "user", userId: "webhook-user", tenantId: row!.tenantId, role: "tenant_admin", authMethod: "session", scopes: ["*"] },
+      "case.get",
+      { id: firstBody.caseId },
+    );
+    expect(
+      (detail as { events: Array<{ kind: string; payload: unknown }> }).events.find(
+        (event) => event.kind === "evidence",
+      )?.payload,
+    ).toMatchObject({ variantId: "exp-2:B", variantKey: "B" });
+  });
+
+  it("rejects key-only variant tags", async () => {
+    const cookie = await registerAdmin();
+    const created = await createToken(cookie, "webhook-key-only");
+    const response = await report(
+      { query: "key only webhook", variantKey: "B" },
+      bearer(created.token),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_params" });
   });
 });
