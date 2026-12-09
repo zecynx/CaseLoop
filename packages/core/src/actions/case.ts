@@ -68,6 +68,16 @@ const createInput = z.object({
   description: z.string().optional(),
   severity: z.enum(CASE_SEVERITIES).optional(),
   source: z.enum(CASE_SOURCES).default("manual"),
+  variantId: z.string().trim().min(1).max(200).optional(),
+  variantKey: z.string().trim().min(1).max(200).optional(),
+}).superRefine((value, ctx) => {
+  if (value.variantKey !== undefined && value.variantId === undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["variantKey"],
+      message: "variantKey requires variantId",
+    });
+  }
 });
 
 const listInput = z.object({
@@ -154,6 +164,8 @@ export interface CreateCaseCoreInput {
   description?: string;
   severity?: CaseSeverity;
   source: CaseSource;
+  variantId?: string;
+  variantKey?: string;
 }
 
 export interface CreateCaseResult {
@@ -194,10 +206,11 @@ export async function createCaseCore(
   // both observe "no open case" and insert duplicates. A reopened case is
   // still open and therefore a valid dedupe target.
   const result = await db.runSql(sql`
-    INSERT INTO cases (id, tenant_id, query, title, description, source, severity)
+    INSERT INTO cases (id, tenant_id, query, title, description, source, severity, variant_id, variant_key)
     SELECT ${id}, ${actor.tenantId}, ${input.query}, ${input.title ?? null},
            ${input.description ?? null}, ${input.source},
-           ${input.severity ?? "medium"}
+           ${input.severity ?? "medium"}, ${input.variantId ?? null},
+           ${input.variantKey ?? null}
     WHERE NOT EXISTS (
       SELECT 1 FROM cases
       WHERE tenant_id = ${actor.tenantId}
@@ -229,6 +242,8 @@ export async function createCaseCore(
       description: input.description,
       source: input.source,
       severity: input.severity,
+      variantId: input.variantId ?? null,
+      variantKey: input.variantKey ?? null,
       status: "new",
       createdAt: now,
       updatedAt: now,

@@ -131,6 +131,8 @@ export const cases = sqliteTable(
       .default("medium"),
     assigneeId: text("assignee_id"),
     currentAttributionId: text("current_attribution_id"),
+    variantId: text("variant_id"),
+    variantKey: text("variant_key"),
     recurrenceCount: integer("recurrence_count").notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -138,6 +140,8 @@ export const cases = sqliteTable(
   (t) => [
     index("cases_tenant_status_idx").on(t.tenantId, t.status),
     index("cases_tenant_query_idx").on(t.tenantId, t.query),
+    index("cases_tenant_variant_idx").on(t.tenantId, t.variantId),
+    index("cases_tenant_variant_key_idx").on(t.tenantId, t.variantKey),
   ],
 );
 

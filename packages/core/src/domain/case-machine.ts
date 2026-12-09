@@ -91,6 +91,8 @@ export interface CaseDto {
   severity: CaseSeverity;
   assigneeId: string | null;
   currentAttributionId: string | null;
+  variantId: string | null;
+  variantKey: string | null;
   recurrenceCount: number;
   createdAt: Date;
   updatedAt: Date;
@@ -177,6 +179,8 @@ export function serializeCase(
     severity: row.severity,
     assigneeId: row.assigneeId,
     currentAttributionId: row.currentAttributionId,
+    variantId: row.variantId,
+    variantKey: row.variantKey,
     recurrenceCount: row.recurrenceCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

@@ -61,6 +61,22 @@ describe("sqlite database port", () => {
     raw.close();
   });
 
+  it("adds nullable case variant columns", () => {
+    const { raw, db } = openDatabase(":memory:");
+    migrateDatabase(db, MIGRATIONS);
+    const columns = raw.prepare("pragma table_info(cases)").all() as Array<{
+      name: string;
+      notnull: number;
+    }>;
+    expect(columns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "variant_id", notnull: 0 }),
+        expect.objectContaining({ name: "variant_key", notnull: 0 }),
+      ]),
+    );
+    raw.close();
+  });
+
   it("enables WAL and foreign keys", () => {
     const { raw } = openDatabase(":memory:");
     expect(raw.pragma("foreign_keys", { simple: true })).toBe(1);
