@@ -130,6 +130,16 @@ describe("actions meta endpoint", () => {
     expect(caseCreate?.inputJsonSchema.required).toContain("query");
     expect(caseCreate?.inputJsonSchema.required ?? []).not.toContain("source");
 
+    const stats = actions.find((action) => action.name === "case.statsByVariant");
+    expect(stats?.inputJsonSchema.properties).toMatchObject({
+      statuses: { type: "array" },
+      openOnly: { type: "boolean" },
+    });
+    expect(stats?.permission).toEqual({
+      kind: "role",
+      roles: ["tenant_admin", "member", "viewer"],
+    });
+
     // Internal action fields must never be exposed.
     expect(Object.keys(caseList ?? {}).sort()).toEqual([
       "description",

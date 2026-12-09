@@ -67,7 +67,7 @@ describe("versioned API", () => {
     const apiBody = (await api.json()) as { actions: unknown[] };
     const v1Body = (await v1.json()) as { actions: unknown[] };
     expect(v1Body).toEqual(apiBody);
-    expect(v1Body.actions).toHaveLength(53);
+    expect(v1Body.actions).toHaveLength(54);
   });
 
   it("keeps unknown /v1 paths as a JSON 404", async () => {

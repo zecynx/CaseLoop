@@ -1,4 +1,17 @@
-import { and, desc, eq, gte, lt, lte, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 import { buildCsv } from "../domain/csv";
 import type {
@@ -285,5 +298,169 @@ export const caseExportAction = defineAction<
       rowCount: page.length,
       truncated,
     };
+  },
+});
+
+const statsByVariantInput = z.object({
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  variantIds: z
+    .array(z.string().trim().min(1).max(200))
+    .min(1)
+    .max(200)
+    .optional(),
+  statuses: z.array(z.enum(CASE_STATUSES)).min(1).max(7).optional(),
+  openOnly: z.boolean().optional(),
+  severity: z.enum(CASE_SEVERITIES).optional(),
+});
+
+export interface VariantStatusCounts {
+  new: number;
+  triaged: number;
+  attributed: number;
+  fixing: number;
+  pending_regression: number;
+  closed: number;
+  reopened: number;
+}
+
+export interface VariantSeverityCounts {
+  low: number;
+  medium: number;
+  high: number;
+  critical: number;
+}
+
+export interface VariantStatsRow {
+  variantId: string;
+  variantKey: string | null;
+  total: number;
+  byStatus: VariantStatusCounts;
+  bySeverity: VariantSeverityCounts;
+}
+
+export interface CaseStatsByVariantOutput {
+  variants: VariantStatsRow[];
+  untagged: {
+    total: number;
+    byStatus: VariantStatusCounts;
+    bySeverity: VariantSeverityCounts;
+  };
+}
+
+export const caseStatsByVariantAction = defineAction<
+  z.infer<typeof statsByVariantInput>,
+  CaseStatsByVariantOutput
+>({
+  name: "case.statsByVariant",
+  description: "Summarize cases by variant, status and severity.",
+  input: statsByVariantInput,
+  permission: caseReadPermission,
+  trustDefault: "auto",
+  audit: { entity: "case" },
+  handler: async (ctx, input) => {
+    const conditions: SQL[] = [eq(cases.tenantId, ctx.actor.tenantId)];
+
+    const from = input.from === undefined ? undefined : new Date(input.from);
+    const to = input.to === undefined ? undefined : new Date(input.to);
+    const toExclusive =
+      to !== undefined && input.to !== undefined && isDateOnly(input.to)
+        ? nextUtcDay(to)
+        : undefined;
+
+    if (from !== undefined && to !== undefined) {
+      const upper = toExclusive ?? to;
+      if (toExclusive !== undefined ? from >= upper : from > upper) {
+        throw new ActionError(400, "invalid_params");
+      }
+    }
+    if (from !== undefined) {
+      conditions.push(gte(cases.createdAt, from));
+    }
+    if (toExclusive !== undefined) {
+      conditions.push(lt(cases.createdAt, toExclusive));
+    } else if (to !== undefined) {
+      conditions.push(lte(cases.createdAt, to));
+    }
+    if (input.statuses !== undefined) {
+      conditions.push(inArray(cases.status, input.statuses));
+    }
+    if (input.openOnly === true) {
+      conditions.push(ne(cases.status, "closed"));
+    }
+    if (input.severity !== undefined) {
+      conditions.push(eq(cases.severity, input.severity));
+    }
+
+    const taggedConditions: SQL[] = [...conditions, isNotNull(cases.variantId)];
+    if (input.variantIds !== undefined) {
+      taggedConditions.push(inArray(cases.variantId, input.variantIds));
+    }
+
+    const taggedRows = await ctx.db
+      .select({
+        variantId: cases.variantId,
+        variantKey: cases.variantKey,
+        status: cases.status,
+        severity: cases.severity,
+        count: sql<number>`count(*)`,
+      })
+      .from(cases)
+      .where(and(...taggedConditions))
+      .groupBy(cases.variantId, cases.variantKey, cases.status, cases.severity);
+
+    const untaggedRows =
+      input.variantIds === undefined
+        ? await ctx.db
+            .select({
+              status: cases.status,
+              severity: cases.severity,
+              count: sql<number>`count(*)`,
+            })
+            .from(cases)
+            .where(and(...conditions, isNull(cases.variantId)))
+            .groupBy(cases.status, cases.severity)
+        : [];
+
+    const variants = new Map<string, VariantStatsRow>();
+    for (const row of taggedRows) {
+      if (row.variantId === null) continue;
+      const key = JSON.stringify([row.variantId, row.variantKey]);
+      let entry = variants.get(key);
+      if (entry === undefined) {
+        entry = {
+          variantId: row.variantId,
+          variantKey: row.variantKey,
+          total: 0,
+          byStatus: emptyCounts(CASE_STATUSES),
+          bySeverity: emptyCounts(CASE_SEVERITIES),
+        };
+        variants.set(key, entry);
+      }
+      const count = Number(row.count);
+      entry.total += count;
+      entry.byStatus[row.status] += count;
+      entry.bySeverity[row.severity] += count;
+    }
+
+    const untagged = {
+      total: 0,
+      byStatus: emptyCounts(CASE_STATUSES),
+      bySeverity: emptyCounts(CASE_SEVERITIES),
+    };
+    for (const row of untaggedRows) {
+      const count = Number(row.count);
+      untagged.total += count;
+      untagged.byStatus[row.status] += count;
+      untagged.bySeverity[row.severity] += count;
+    }
+
+    const sorted = [...variants.values()].sort((a, b) => {
+      const byId = a.variantId.localeCompare(b.variantId);
+      if (byId !== 0) return byId;
+      return (a.variantKey ?? "").localeCompare(b.variantKey ?? "");
+    });
+
+    return { variants: sorted, untagged };
   },
 });

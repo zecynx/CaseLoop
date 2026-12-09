@@ -29,6 +29,7 @@ const catalog = {
     action("snapshot.list", "List snapshots."),
     action("case.summary", "Summarize cases."),
     action("case.export", "Export cases."),
+    action("case.statsByVariant", "Case stats by variant."),
     action("patrolRun.list", "List patrol runs."),
     action("member.update", "Rename a member."),
     ...Array.from({ length: 46 }, (_, index) =>
@@ -106,7 +107,7 @@ describe("mcp server generation", () => {
 
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name);
-    expect(tools.tools).toHaveLength(53);
+    expect(tools.tools).toHaveLength(54);
     expect(names).toEqual(
       expect.arrayContaining([
         "cl_case_list",
@@ -114,6 +115,7 @@ describe("mcp server generation", () => {
         "cl_snapshot_list",
         "cl_case_summary",
         "cl_case_export",
+        "cl_case_statsByVariant",
         "cl_patrolRun_list",
         "cl_member_update",
       ]),

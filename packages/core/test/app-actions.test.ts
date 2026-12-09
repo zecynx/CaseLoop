@@ -81,7 +81,7 @@ describe("action routes", () => {
     expect(await unknown.json()).toEqual({ error: "unknown_action" });
   });
 
-  it("serves the same 53-action catalog under /api and /v1", async () => {
+  it("serves the same 54-action catalog under /api and /v1", async () => {
     const services = createServices();
     const app = createApp(() => services);
     const cookie = await register(app);
@@ -97,7 +97,7 @@ describe("action routes", () => {
 
     const apiBody = (await apiMeta.json()) as { actions: unknown[] };
     const v1Body = (await v1Meta.json()) as { actions: unknown[] };
-    expect(apiBody.actions).toHaveLength(53);
+    expect(apiBody.actions).toHaveLength(54);
     expect(v1Body).toEqual(apiBody);
   });
 

@@ -6,6 +6,8 @@ import { dispatchAction, type Actor } from "@caseloop/core/actions";
 import { createDb } from "../src/adapters/cloudflare/db";
 import { passwordHasher } from "../src/adapters/cloudflare/passwords";
 import { auditLogs, cases } from "@caseloop/core/db/schema";
+import type { CaseStatus } from "@caseloop/core/db/schema";
+import type { CaseStatsByVariantOutput } from "@caseloop/core/actions/case-reporting";
 import type { Env } from "../src/env";
 
 const testEnv = env as unknown as Env;
@@ -25,9 +27,14 @@ const memberActor: Actor = {
 function seedCase(
   id: string,
   tenant: string,
-  status: "new" | "triaged" | "closed",
+  status: CaseStatus,
   severity: "low" | "medium" | "high" | "critical",
   source: "manual" | "webhook" | "patrol",
+  options: {
+    variantId?: string | null;
+    variantKey?: string | null;
+    createdAt?: Date;
+  } = {},
 ) {
   return {
     id,
@@ -36,6 +43,11 @@ function seedCase(
     source,
     status,
     severity,
+    variantId: options.variantId ?? null,
+    variantKey: options.variantKey ?? null,
+    ...(options.createdAt === undefined
+      ? {}
+      : { createdAt: options.createdAt }),
   };
 }
 
@@ -161,5 +173,167 @@ describe("case reporting", () => {
     ).catch((thrown: unknown) => thrown);
 
     expect(error).toMatchObject({ status: 400, code: "invalid_params" });
+  });
+
+  it("summarizes cases by variant with status, severity and date filters", async () => {
+    await db.delete(cases);
+    const base = new Date("2026-12-01T00:00:00.000Z");
+    await db.insert(cases).values([
+      {
+        ...seedCase("a1", tenantId, "new", "high", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+        createdAt: new Date("2026-12-01T00:00:00Z"),
+      },
+      {
+        ...seedCase("a2", tenantId, "closed", "low", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+        createdAt: new Date("2026-12-02T00:00:00Z"),
+      },
+      {
+        ...seedCase("b1", tenantId, "triaged", "medium", "webhook"),
+        variantId: "exp-1:B",
+        variantKey: "B",
+        createdAt: new Date("2026-12-03T00:00:00Z"),
+      },
+      {
+        ...seedCase("b2", tenantId, "new", "critical", "manual"),
+        variantId: "exp-2:B",
+        variantKey: "B",
+        createdAt: new Date("2026-12-04T00:00:00Z"),
+      },
+      {
+        ...seedCase("u1", tenantId, "fixing", "high", "patrol"),
+        variantId: null,
+        variantKey: null,
+        createdAt: new Date("2026-12-05T00:00:00Z"),
+      },
+      {
+        ...seedCase("foreign", "tenant-b", "new", "high", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+        createdAt: base,
+      },
+    ]);
+
+    const runStats = (input: unknown, actor: Actor = memberActor) =>
+      dispatchAction(
+        { db, services: {}, passwords: passwordHasher },
+        actor,
+        "case.statsByVariant",
+        input,
+      ) as Promise<CaseStatsByVariantOutput>;
+
+    const stats = await runStats({});
+    const variantTotals = (output: CaseStatsByVariantOutput) =>
+      output.variants.map((row) => [row.variantId, row.variantKey, row.total]);
+    const totals = (output: CaseStatsByVariantOutput) =>
+      output.variants.map((row) => [row.variantId, row.total]);
+    const findVariant = (output: CaseStatsByVariantOutput, variantId: string) =>
+      output.variants.find((row) => row.variantId === variantId);
+
+    expect(variantTotals(stats)).toEqual([
+      ["exp-1:A", "A", 2],
+      ["exp-1:B", "B", 1],
+      ["exp-2:B", "B", 1],
+    ]);
+    expect(stats.variants[0]).toMatchObject({
+      byStatus: { new: 1, closed: 1, triaged: 0 },
+      bySeverity: { low: 1, medium: 0, high: 1, critical: 0 },
+    });
+    expect(stats.untagged).toMatchObject({
+      total: 1,
+      byStatus: { fixing: 1 },
+      bySeverity: { high: 1, low: 0, medium: 0, critical: 0 },
+    });
+
+    const filtered = await runStats({ variantIds: ["exp-1:A"] });
+    expect(filtered.variants).toHaveLength(1);
+    expect(filtered.untagged.total).toBe(0);
+
+    const open = await runStats({ openOnly: true });
+    expect(findVariant(open, "exp-1:A")?.total).toBe(1);
+    expect(findVariant(open, "exp-1:A")?.byStatus.closed).toBe(0);
+
+    const closed = await runStats({ statuses: ["closed"] });
+    expect(totals(closed)).toEqual([["exp-1:A", 1]]);
+    expect(closed.untagged.total).toBe(0);
+
+    const both = await runStats({
+      openOnly: true,
+      statuses: ["new", "closed"],
+    });
+    expect(findVariant(both, "exp-1:A")?.total).toBe(1);
+    expect(findVariant(both, "exp-1:A")?.byStatus.closed).toBe(0);
+
+    const high = await runStats({ severity: "high" });
+    expect(findVariant(high, "exp-1:A")?.total).toBe(1);
+    expect(high.untagged.total).toBe(1);
+
+    const dateOnly = await runStats({
+      from: "2026-12-02",
+      to: "2026-12-02",
+    });
+    expect(totals(dateOnly)).toEqual([["exp-1:A", 1]]);
+
+    const isoWindow = await runStats({
+      from: "2026-12-02T00:00:00.000Z",
+      to: "2026-12-03T00:00:00.000Z",
+    });
+    expect(totals(isoWindow)).toEqual([
+      ["exp-1:A", 1],
+      ["exp-1:B", 1],
+    ]);
+
+    await expect(runStats({ from: "nope" })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_params",
+    });
+    await expect(
+      runStats({ from: "2026-12-05", to: "2026-12-01" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_params" });
+
+    const empty = await runStats({ variantIds: ["missing"] });
+    expect(empty).toEqual({
+      variants: [],
+      untagged: {
+        total: 0,
+        byStatus: {
+          new: 0,
+          triaged: 0,
+          attributed: 0,
+          fixing: 0,
+          pending_regression: 0,
+          closed: 0,
+          reopened: 0,
+        },
+        bySeverity: { low: 0, medium: 0, high: 0, critical: 0 },
+      },
+    });
+
+    const viewerStats = await runStats(
+      {},
+      {
+        ...memberActor,
+        userId: "user-viewer",
+        role: "viewer",
+      },
+    );
+    expect(totals(viewerStats)).toEqual(totals(stats));
+    expect(viewerStats.untagged).toEqual(stats.untagged);
+
+    const tokenActor: Actor = {
+      ...memberActor,
+      type: "token",
+      authMethod: "token",
+      scopes: ["case.*"],
+    };
+    const tokenStats = await runStats({}, tokenActor);
+    expect(totals(tokenStats)).toEqual(totals(stats));
+
+    await expect(
+      runStats({}, { ...tokenActor, scopes: ["case.list"] }),
+    ).rejects.toMatchObject({ status: 403, code: "token_scope_denied" });
   });
 });

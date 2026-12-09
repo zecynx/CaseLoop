@@ -15,6 +15,7 @@ import {
 } from "./case";
 import {
   caseExportAction,
+  caseStatsByVariantAction,
   caseSummaryAction,
 } from "./case-reporting";
 import {
@@ -89,6 +90,7 @@ registerAction(getCaseAction);
 registerAction(transitionCaseAction);
 registerAction(caseSummaryAction);
 registerAction(caseExportAction);
+registerAction(caseStatsByVariantAction);
 registerAction(openPatrolCaseAction);
 registerAction(createPatrolQueryAction);
 registerAction(listPatrolQueriesAction);
