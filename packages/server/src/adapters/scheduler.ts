@@ -1,11 +1,15 @@
 import { dispatchDuePatrolTasks } from "@caseloop/core/cron/patrol-dispatch";
 import { runSnapshotRetention } from "@caseloop/core/cron/cleanup";
 import type { CoreServices, Database } from "@caseloop/core";
+import { pruneFinishedQueueJobs } from "./queue";
 
 /** Snapshot retention runs once an hour at minute 23. */
 export const SNAPSHOT_RETENTION_CRON = "23 * * * *";
 /** Patrol tasks are dispatched every five minutes. */
 export const PATROL_DISPATCH_CRON = "*/5 * * * *";
+
+/** Finished queue rows are kept for seven days before pruning. */
+const QUEUE_JOB_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 
 function parseField(field: string, name: string, min: number, max: number): number {
   if (!/^\d+$/.test(field)) {
@@ -136,7 +140,13 @@ export function startScheduler(opts: SchedulerOptions): Scheduler {
     timers.add(timer);
   }
 
-  arm(SNAPSHOT_RETENTION_CRON, () => runSnapshotRetention(opts.db));
+  arm(SNAPSHOT_RETENTION_CRON, async () => {
+    await runSnapshotRetention(opts.db);
+    await pruneFinishedQueueJobs(
+      opts.db,
+      new Date(now().getTime() - QUEUE_JOB_RETENTION_MS),
+    );
+  });
   arm(PATROL_DISPATCH_CRON, () =>
     dispatchDuePatrolTasks(opts.db, opts.queues.patrol),
   );

@@ -70,8 +70,10 @@ describe("versioned API", () => {
     expect(v1Body.actions).toHaveLength(53);
   });
 
-  it("keeps unknown /v1 paths as a non-asset 404", async () => {
+  it("keeps unknown /v1 paths as a JSON 404", async () => {
     const response = await SELF.fetch("https://example.com/v1/nope");
     expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ error: "not_found" });
   });
 });

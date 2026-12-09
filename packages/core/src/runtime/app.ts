@@ -7,6 +7,16 @@ import { type AppEnv, withServices } from "./context";
 import { sanitizeError } from "./errors";
 import type { CoreServices } from "./services";
 
+/** Matches the API surfaces `/api` and `/v1`, including nested paths. */
+function isApiPath(path: string): boolean {
+  return (
+    path === "/api" ||
+    path.startsWith("/api/") ||
+    path === "/v1" ||
+    path.startsWith("/v1/")
+  );
+}
+
 /**
  * Builds the platform-neutral HTTP app. `/api` and `/v1` serve the same
  * routes: `/api` stays frozen for existing clients, `/v1` is the versioned
@@ -23,6 +33,13 @@ export function createApp(
     console.error(sanitizeError(err));
     return c.json({ error: "internal_server_error" }, 500);
   });
+  // Unknown API paths keep a JSON 404; non-API paths fall back to plain text
+  // so runtimes can layer their own SPA fallback above this app.
+  app.notFound((c) =>
+    isApiPath(c.req.path)
+      ? c.json({ error: "not_found" }, 404)
+      : c.text("404 Not Found", 404),
+  );
 
   const api = new Hono<AppEnv>();
   api.get("/health", (c) => c.json({ ok: true }));

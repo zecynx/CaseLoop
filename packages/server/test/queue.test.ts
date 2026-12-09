@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { queueJobs } from "@caseloop/core/db/schema";
-import { createDbQueue } from "../src/adapters/queue";
+import { createDbQueue, pruneFinishedQueueJobs } from "../src/adapters/queue";
 import { migrateDatabase, openDatabase } from "../src/db/sqlite";
 
 const MIGRATIONS = fileURLToPath(new URL("../../core/drizzle", import.meta.url));
@@ -258,6 +258,108 @@ describe("durable queue", () => {
 
       const [row] = await db.select().from(queueJobs);
       expect(row?.status).toBe("done");
+    } finally {
+      raw.close();
+    }
+  });
+});
+
+describe("pruneFinishedQueueJobs", () => {
+  it("deletes only old terminal rows and is idempotent", async () => {
+    const { db, raw } = openTestDatabase();
+    try {
+      const now = new Date("2026-12-09T12:00:00Z");
+      const old = new Date(now.getTime() - 8 * 24 * 60 * 60 * 1_000);
+      const recent = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1_000);
+      const before = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1_000);
+
+      await db.insert(queueJobs).values([
+        {
+          id: "old-done",
+          queue: "case-enrich",
+          body: "{}",
+          status: "done",
+          attempts: 1,
+          availableAt: old,
+          updatedAt: old,
+        },
+        {
+          id: "old-failed",
+          queue: "case-enrich",
+          body: "{}",
+          status: "failed",
+          attempts: 3,
+          availableAt: old,
+          updatedAt: old,
+        },
+        {
+          id: "new-done",
+          queue: "case-enrich",
+          body: "{}",
+          status: "done",
+          attempts: 1,
+          availableAt: recent,
+          updatedAt: recent,
+        },
+        {
+          id: "old-pending",
+          queue: "case-enrich",
+          body: "{}",
+          status: "pending",
+          attempts: 0,
+          availableAt: old,
+          updatedAt: old,
+        },
+        {
+          id: "old-running",
+          queue: "case-enrich",
+          body: "{}",
+          status: "running",
+          attempts: 1,
+          availableAt: old,
+          updatedAt: old,
+        },
+      ]);
+
+      expect(await pruneFinishedQueueJobs(db, before)).toBe(2);
+
+      const remaining = await db.select().from(queueJobs);
+      expect(remaining.map((row) => row.id).sort()).toEqual([
+        "new-done",
+        "old-pending",
+        "old-running",
+      ]);
+
+      // Idempotent: a second run over unchanged data deletes nothing.
+      expect(await pruneFinishedQueueJobs(db, before)).toBe(0);
+      expect(await db.select().from(queueJobs)).toHaveLength(3);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it("prunes a backlog across multiple bounded chunks", async () => {
+    const { db, raw } = openTestDatabase();
+    try {
+      const old = new Date("2026-12-01T00:00:00Z");
+      const before = new Date("2026-12-09T00:00:00Z");
+
+      await db.insert(queueJobs).values(
+        ["a", "b", "c", "d", "e"].map((id) => ({
+          id,
+          queue: "case-enrich" as const,
+          body: "{}",
+          status: "done" as const,
+          attempts: 1,
+          availableAt: old,
+          updatedAt: old,
+        })),
+      );
+
+      expect(
+        await pruneFinishedQueueJobs(db, before, { chunkSize: 2 }),
+      ).toBe(5);
+      expect(await db.select().from(queueJobs)).toHaveLength(0);
     } finally {
       raw.close();
     }

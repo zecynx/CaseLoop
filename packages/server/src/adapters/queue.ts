@@ -1,4 +1,4 @@
-import { and, asc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, lte, sql } from "drizzle-orm";
 import { queueJobs } from "@caseloop/core/db/schema";
 import type { Database, JobQueue } from "@caseloop/core";
 
@@ -85,6 +85,55 @@ type QueueRow = typeof queueJobs.$inferSelect;
 function sanitizeError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   return raw.replace(/\s+/g, " ").trim().slice(0, MAX_ERROR_LENGTH);
+}
+
+/** Default bound per prune statement; keeps each round cheap on SQLite/D1. */
+const DEFAULT_PRUNE_CHUNK = 100;
+
+/**
+ * Deletes terminal (`done`/`failed`) queue rows older than `before` in bounded
+ * chunks. Spec §7.2 keeps finished jobs for retention/debugging, then removes
+ * them here; looping keeps a large backlog from locking the table or blowing
+ * the bound-parameter limit. Idempotent: a second run over unchanged data is a
+ * no-op. Returns the total number of rows deleted.
+ */
+export async function pruneFinishedQueueJobs(
+  db: Database,
+  before: Date,
+  opts?: { chunkSize?: number },
+): Promise<number> {
+  const chunkSize = opts?.chunkSize ?? DEFAULT_PRUNE_CHUNK;
+  let deleted = 0;
+
+  for (;;) {
+    const candidates = await db
+      .select({ id: queueJobs.id })
+      .from(queueJobs)
+      .where(
+        and(
+          inArray(queueJobs.status, ["done", "failed"]),
+          lt(queueJobs.updatedAt, before),
+        ),
+      )
+      .orderBy(asc(queueJobs.updatedAt), asc(queueJobs.id))
+      .limit(chunkSize);
+    if (candidates.length === 0) break;
+
+    const removed = await db
+      .delete(queueJobs)
+      .where(
+        inArray(
+          queueJobs.id,
+          candidates.map((candidate) => candidate.id),
+        ),
+      )
+      .returning({ id: queueJobs.id });
+    deleted += removed.length;
+
+    if (candidates.length < chunkSize) break;
+  }
+
+  return deleted;
 }
 
 /**

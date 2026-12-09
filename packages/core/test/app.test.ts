@@ -23,9 +23,20 @@ describe("createApp", () => {
     }
   });
 
-  it("returns 404 for unknown API paths", async () => {
+  it("returns a JSON 404 for unknown API paths", async () => {
     const app = createApp(() => fakeServices());
-    expect((await app.request("/api/nope")).status).toBe(404);
-    expect((await app.request("/v1/nope")).status).toBe(404);
+    for (const path of ["/api/nope", "/v1/nope"]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toEqual({ error: "not_found" });
+    }
+  });
+
+  it("returns a plain-text 404 for unknown non-API paths", async () => {
+    const app = createApp(() => fakeServices());
+    const response = await app.request("/nope");
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("404 Not Found");
   });
 });

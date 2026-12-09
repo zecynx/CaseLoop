@@ -77,7 +77,8 @@ describe("node http app", () => {
 
     const unknown = await app.request("/api/nope");
     expect(unknown.status).toBe(404);
-    expect(await unknown.text()).not.toContain("CaseLoop SPA");
+    expect(unknown.headers.get("content-type")).toContain("application/json");
+    expect(await unknown.json()).toEqual({ error: "not_found" });
   });
 
   it("mirrors the same protection on the versioned /v1 surface", async () => {
@@ -89,7 +90,10 @@ describe("node http app", () => {
 
     const unknown = await app.request("/v1/nope");
     expect(unknown.status).toBe(404);
-    expect(await unknown.text()).not.toContain("CaseLoop SPA");
+    expect(unknown.headers.get("content-type")).toContain("application/json");
+    const body = await unknown.json();
+    expect(body).toEqual({ error: "not_found" });
+    expect(JSON.stringify(body)).not.toContain("CaseLoop SPA");
   });
 
   it("serves index.html for the root and nested SPA routes", async () => {
