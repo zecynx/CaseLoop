@@ -293,7 +293,8 @@ export const createCaseAction = defineAction<
   CaseDto
 >({
   name: "case.create",
-  description: "Create a search bad case in the current tenant.",
+  description:
+    "Create a search bad case in the current tenant, optionally tagged with a variant.",
   input: createInput,
   permission: caseWritePermission,
   trustDefault: "auto",

@@ -225,14 +225,6 @@ describe("case reporting", () => {
       },
     ]);
 
-    const runStats = (input: unknown, actor: Actor = memberActor) =>
-      dispatchAction(
-        { db, services: {}, passwords: passwordHasher },
-        actor,
-        "case.statsByVariant",
-        input,
-      ) as Promise<CaseStatsByVariantOutput>;
-
     const stats = await runStats({});
     const variantTotals = (output: CaseStatsByVariantOutput) =>
       output.variants.map((row) => [row.variantId, row.variantKey, row.total]);
@@ -343,6 +335,60 @@ describe("case reporting", () => {
     await expect(
       runStats({}, { ...tokenActor, scopes: ["case.list"] }),
     ).rejects.toMatchObject({ status: 403, code: "token_scope_denied" });
+  });
+
+  it("includes the whole UTC day for a date-only `to` in variant stats", async () => {
+    await db.delete(cases);
+    await db.insert(cases).values([
+      {
+        ...seedCase("late", tenantId, "new", "high", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+        createdAt: new Date("2026-12-02T23:59:59.999Z"),
+      },
+      {
+        ...seedCase("next", tenantId, "new", "high", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+        createdAt: new Date("2026-12-03T00:00:00.000Z"),
+      },
+    ]);
+
+    const output = await runStats({
+      from: "2026-12-02",
+      to: "2026-12-02",
+    });
+
+    expect(output.variants).toHaveLength(1);
+    expect(output.variants[0]).toMatchObject({
+      variantId: "exp-1:A",
+      total: 1,
+    });
+  });
+
+  it("counts reopened cases as open in variant stats", async () => {
+    await db.delete(cases);
+    await db.insert(cases).values([
+      {
+        ...seedCase("open", tenantId, "reopened", "high", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+      },
+      {
+        ...seedCase("closed", tenantId, "closed", "low", "manual"),
+        variantId: "exp-1:A",
+        variantKey: "A",
+      },
+    ]);
+
+    const output = await runStats({ openOnly: true });
+
+    expect(output.variants).toHaveLength(1);
+    expect(output.variants[0]).toMatchObject({
+      variantId: "exp-1:A",
+      total: 1,
+      byStatus: { reopened: 1, closed: 0 },
+    });
   });
 
   it("bounds variantIds to stay under D1's bound-parameter limit", async () => {

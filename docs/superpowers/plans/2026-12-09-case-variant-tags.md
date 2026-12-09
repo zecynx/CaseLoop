@@ -639,7 +639,7 @@ In `packages/core/src/actions/case-reporting.ts`, add:
 const statsByVariantInput = z.object({
   from: isoDate.optional(),
   to: isoDate.optional(),
-  variantIds: z.array(z.string().trim().min(1).max(200)).min(1).max(200).optional(),
+  variantIds: z.array(z.string().trim().min(1).max(200)).min(1).max(80).optional(),
   statuses: z.array(z.enum(CASE_STATUSES)).min(1).max(7).optional(),
   openOnly: z.boolean().optional(),
   severity: z.enum(CASE_SEVERITIES).optional(),

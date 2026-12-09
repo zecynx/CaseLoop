@@ -458,9 +458,14 @@ export const caseStatsByVariantAction = defineAction<
     }
 
     const sorted = [...variants.values()].sort((a, b) => {
-      const byId = a.variantId.localeCompare(b.variantId);
-      if (byId !== 0) return byId;
-      return (a.variantKey ?? "").localeCompare(b.variantKey ?? "");
+      if (a.variantId < b.variantId) return -1;
+      if (a.variantId > b.variantId) return 1;
+      if (a.variantKey === b.variantKey) return 0;
+      if (a.variantKey === null) return -1;
+      if (b.variantKey === null) return 1;
+      if (a.variantKey < b.variantKey) return -1;
+      if (a.variantKey > b.variantKey) return 1;
+      return 0;
     });
 
     return { variants: sorted, untagged };

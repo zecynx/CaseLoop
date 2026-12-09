@@ -74,6 +74,15 @@ describe("sqlite database port", () => {
         expect.objectContaining({ name: "variant_key", notnull: 0 }),
       ]),
     );
+    const indexes = raw.prepare("pragma index_list(cases)").all() as Array<{
+      name: string;
+    }>;
+    expect(indexes.map((index) => index.name)).toEqual(
+      expect.arrayContaining([
+        "cases_tenant_variant_idx",
+        "cases_tenant_variant_key_idx",
+      ]),
+    );
     raw.close();
   });
 

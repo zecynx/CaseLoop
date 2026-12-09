@@ -223,9 +223,9 @@ A2.1 给 case 增加可选的 variant 标签，供 TrafficLab 按 experiment / v
 - `case.create` 接受可选的 `variantId` / `variantKey`（各 1–200 字符）；两者都不传时保持 `null`，不做推断。写入时 `variantKey` 必须与 `variantId` 同时出现，只传 `variantKey` 返回 `400 invalid_params`。
 - `POST /api/webhooks/report` 透传同名可选字段，仍只调用 `case.create`；key-only 同样返回 `400 invalid_params`。
 - `case.list` 接受可选的 `variantId` / `variantKey`，与 `status` / `source` / `severity` 同层 AND 组合，游标分页与返回形状不变。只传 `variantKey` 是有意允许的：列表查询是人工排障/搜索，key 可能跨 experiment 重复，此时返回多个 experiment 的 case；需要精确范围时同时传 `variantId`。
-- `case.get` / `case.list` 返回的 case DTO 都带 `variantId` / `variantKey`（未标注为 `null`）。本版未改 Web UI 与 CLI，`case.export` 的 CSV 也不含 variant 列。
+- `case.get` / `case.list` 返回的 case DTO 都带 `variantId` / `variantKey`（未标注为 `null`）。本次 variant 改动未改 Web UI 与 CLI，`case.export` 的 CSV 也不含 variant 列。
 
-`case.statsByVariant` 是只读聚合动作（权限与 `case.list` 一致，`case.*` scope 自然覆盖），按 variant 返回总数、状态分布与严重度分布，未打标签的 case 单列 `untagged`：
+`case.statsByVariant` 是只读聚合动作（权限与 `case.list` 一致，`case.*` scope 自然覆盖），按 variant 返回总数、状态分布与严重度分布，未打标签的 case 单列 `untagged`。只返回至少有一条 case 的 variant；零计数 variant 不出现。
 
 ```http
 POST /v1/actions/case.statsByVariant
