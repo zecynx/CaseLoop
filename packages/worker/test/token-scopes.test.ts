@@ -6,7 +6,7 @@ import {
   type D1Migration,
 } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { listActions } from "@caseloop/core/actions/index";
+import { listActions } from "@caseloop/core/actions";
 import { scopeAllows } from "@caseloop/core/actions/dispatch";
 import { SCOPE_PATTERN } from "@caseloop/core/actions/scopes";
 import { createDb } from "../src/adapters/cloudflare/db";

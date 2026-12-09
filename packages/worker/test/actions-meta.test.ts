@@ -17,7 +17,7 @@ import {
   users,
 } from "@caseloop/core/db/schema";
 import type { Env } from "../src/env";
-import { registerAction } from "@caseloop/core/actions/index";
+import { registerAction } from "@caseloop/core/actions";
 import { defineAction } from "@caseloop/core/actions/types";
 import { sessionCookieOf } from "./helpers";
 

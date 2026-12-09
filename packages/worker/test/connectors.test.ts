@@ -2,7 +2,7 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { dispatchAction, type Actor } from "@caseloop/core/actions";
 import { decryptAuthConfig } from "@caseloop/core/actions/connector";
 import { createDb } from "../src/adapters/cloudflare/db";
 import type { DrizzleDb } from "../src/adapters/cloudflare/db";

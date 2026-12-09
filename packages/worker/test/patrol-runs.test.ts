@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { dispatchAction, type Actor } from "@caseloop/core/actions";
 import { createDb } from "../src/adapters/cloudflare/db";
 import { passwordHasher } from "../src/adapters/cloudflare/passwords";
 import { patrolRuns, patrolTasks } from "@caseloop/core/db/schema";

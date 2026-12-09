@@ -6,7 +6,7 @@ import {
   dispatchAction,
   type ActionEnvironment,
   type Actor,
-} from "@caseloop/core/actions/index";
+} from "@caseloop/core/actions";
 import type { TrustRow } from "@caseloop/core/actions/trust";
 import { createDb } from "../src/adapters/cloudflare/db";
 import { passwordHasher } from "../src/adapters/cloudflare/passwords";

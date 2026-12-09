@@ -2,7 +2,7 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { dispatchAction, type Actor } from "@caseloop/core/actions";
 import type { SnapshotDto } from "@caseloop/core/actions/snapshot";
 import { runSnapshotRetention, SNAPSHOT_KEEP } from "@caseloop/core/cron/cleanup";
 import { createDb } from "../src/adapters/cloudflare/db";

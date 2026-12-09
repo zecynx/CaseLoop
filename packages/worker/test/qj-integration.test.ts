@@ -3,7 +3,7 @@ import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadQjConfig } from "@caseloop/core/qj/client";
-import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { dispatchAction, type Actor } from "@caseloop/core/actions";
 import { createDb } from "../src/adapters/cloudflare/db";
 import { passwordHasher } from "../src/adapters/cloudflare/passwords";
 import { auditLogs, qjIntegrations } from "@caseloop/core/db/schema";

@@ -2,7 +2,7 @@
 import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { dispatchAction, type Actor } from "@caseloop/core/actions/index";
+import { dispatchAction, type Actor } from "@caseloop/core/actions";
 import type { TrustRow } from "@caseloop/core/actions/trust";
 import { createDb } from "../src/adapters/cloudflare/db";
 import { passwordHasher } from "../src/adapters/cloudflare/passwords";
