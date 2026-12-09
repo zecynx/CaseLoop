@@ -84,6 +84,10 @@ const listInput = z.object({
   status: z.enum(CASE_STATUSES).optional(),
   source: z.enum(CASE_SOURCES).optional(),
   severity: z.enum(CASE_SEVERITIES).optional(),
+  // Filters are ANDed at the same level; a key-only filter is intentionally
+  // allowed so callers can search one variant key across experiments.
+  variantId: z.string().trim().min(1).max(200).optional(),
+  variantKey: z.string().trim().min(1).max(200).optional(),
   // `<unix-seconds>:<row-id>` — the id breaks ties within the same second.
   cursor: z
     .string()
@@ -329,6 +333,12 @@ export const listCasesAction = defineAction<
     }
     if (input.severity !== undefined) {
       conditions.push(eq(cases.severity, input.severity));
+    }
+    if (input.variantId !== undefined) {
+      conditions.push(eq(cases.variantId, input.variantId));
+    }
+    if (input.variantKey !== undefined) {
+      conditions.push(eq(cases.variantKey, input.variantKey));
     }
     if (input.cursor !== undefined) {
       const condition = cursorCondition(input.cursor);

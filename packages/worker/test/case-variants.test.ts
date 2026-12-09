@@ -163,4 +163,64 @@ describe("case variant tags", () => {
       detail.events?.find((event) => event.kind === "evidence")?.payload,
     ).toEqual({ deduped: true, query: "legacy dedupe" });
   });
+
+  it("filters by variant id, key, both, and allows key-only cross-experiment search", async () => {
+    const actor = makeActor(actorTenant);
+
+    const a = await createCase(actor, {
+      query: "filter a",
+      variantId: "exp-1:A",
+      variantKey: "A",
+    });
+    const b1 = await createCase(actor, {
+      query: "filter b1",
+      variantId: "exp-1:B",
+      variantKey: "B",
+    });
+    const b2 = await createCase(actor, {
+      query: "filter b2",
+      variantId: "exp-2:B",
+      variantKey: "B",
+    });
+    const plain = await createCase(actor, { query: "filter plain" });
+
+    const byId = await listCases(actor, { variantId: "exp-1:A" });
+    expect(byId.rows.map((row) => row.id)).toEqual([a.id]);
+
+    const byKey = await listCases(actor, { variantKey: "B" });
+    expect(byKey.rows.map((row) => row.id).sort()).toEqual([b1.id, b2.id].sort());
+
+    const byBoth = await listCases(actor, {
+      variantId: "exp-1:B",
+      variantKey: "B",
+    });
+    expect(byBoth.rows.map((row) => row.id)).toEqual([b1.id]);
+
+    const all = await listCases(actor, {});
+    expect(all.rows).toHaveLength(4);
+    expect(all.rows.map((row) => row.id)).toEqual(
+      expect.arrayContaining([a.id, b1.id, b2.id, plain.id]),
+    );
+  });
+
+  it("keeps cursor pagination working with a variant filter", async () => {
+    const actor = makeActor(actorTenant);
+
+    for (let index = 0; index < 51; index += 1) {
+      await createCase(actor, {
+        query: `paged variant ${index}`,
+        variantId: "exp-page:A",
+        variantKey: "A",
+      });
+    }
+    const first = await listCases(actor, { variantId: "exp-page:A" });
+    expect(first.rows).toHaveLength(50);
+    expect(first.nextCursor).toBeDefined();
+    const second = await listCases(actor, {
+      variantId: "exp-page:A",
+      cursor: first.nextCursor,
+    });
+    expect(second.rows).toHaveLength(1);
+    expect(second.nextCursor).toBeUndefined();
+  });
 });
