@@ -20,20 +20,22 @@
 
 ### 缺口清单
 
-- [ ] **1. `cases` 增 `variant_id` / `variant_key` 标签字段**。两列均为 nullable 文本：`variant_id` 存 TrafficLab variant 的稳定标识（对比与聚合的主键），`variant_key` 存人读 key（如 `control` / `B`，用于展示与排障）。上报与 webhook 可携带，把 badcase 关联到 TrafficLab 的 experiment / variant。
+- [x] **1. `cases` 增 `variant_id` / `variant_key` 标签字段**。两列均为 nullable 文本：`variant_id` 存 TrafficLab variant 的稳定标识（对比与聚合的主键），`variant_key` 存人读 key（如 `control` / `B`，用于展示与排障）。上报与 webhook 可携带，把 badcase 关联到 TrafficLab 的 experiment / variant。
   - `case.create` 的 zod 输入增加可选 `variantId` / `variantKey`；未携带时保持 `null`，不做推断。
   - `POST /api/webhooks/report` 的 body 透传这两个字段；Web 上报页是否暴露为表单字段由实现决定（建议至少保留 API/webhook 入口，表单可作为可选项）。
   - 去重语义不变：仍按「同租户 query 精确相同 + 未关闭 case」判定。命中既有 case 时，若本次上报携带了 variant，建议在时间线追加 `evidence` 事件记录 `{ variantId, variantKey }`，保留同一 query 跨版本的关联线索。
   - 巡检（`source = "patrol"`）产生的 case 无 variant 上下文，保持 `null`；若未来巡检任务绑定 variant，再单独扩展。
-- [ ] **2. `case.list` 增 variant 过滤参数**。新增可选 `variantId` / `variantKey`，与既有 `status` / `source` / `severity` 同层 AND 组合；游标分页与返回形状不变。
+- [x] **2. `case.list` 增 variant 过滤参数**。新增可选 `variantId` / `variantKey`，与既有 `status` / `source` / `severity` 同层 AND 组合；游标分页与返回形状不变。
   - 未传参数时行为与现在完全一致，保证向后兼容。
-- [ ] **3. 按 variant 的计数 / 严重度聚合端点**。供 TrafficLab「逐版本 badcase 对比」区块消费，避免对方拉全量 case 自行聚合。
+- [x] **3. 按 variant 的计数 / 严重度聚合端点**。供 TrafficLab「逐版本 badcase 对比」区块消费，避免对方拉全量 case 自行聚合。
   - 动作名暂定 `case.statsByVariant`（落地时可改），只读，权限与 `case.list` 一致，`case.*` scope 自然覆盖。
   - 输入建议：时间窗 `from` / `to`（UTC ISO，按 `createdAt`）、可选 `variantId` 列表、可选 `status` / `severity` 过滤。
   - 输出建议：按 variant 分组 `{ variantId, variantKey, total, bySeverity: { low, medium, high, critical } }`；未标注 variant 的 case 单列 `untagged`，不混入任何 variant。
   - 计数口径：一条 case 计一次，不做事件级展开；v1 不区分「当前状态」与「历史曾到达状态」，如 TrafficLab 需要「未关闭数」可后续加 `status` 过滤组合。响应形状在实现前与 TrafficLab 对照一次。
-- [ ] **4. 文档与测试**。README 的 case / webhook 节补充两个字段与过滤参数，动作清单加入聚合动作；worker 测试覆盖：字段透传与空值、去重命中时 variant 证据、过滤组合、聚合分组与 `untagged` 计数。
+- [x] **4. 文档与测试**。README 的 case / webhook 节补充两个字段与过滤参数，动作清单加入聚合动作；worker 测试覆盖：字段透传与空值、去重命中时 variant 证据、过滤组合、聚合分组与 `untagged` 计数。
   - 迁移为新增 nullable 列，存量数据不受影响；如需按 variant 查询，补 `(tenant_id, variant_id)` 索引。
+
+**完成记录（2026-12-09）**：variant 列、create/webhook 透传、`case.list` 过滤、`case.statsByVariant` 与测试已在 `case-variant-tags` 分支（`c2c2062..cbd3e5a`）落地；TrafficLab 侧移除 `caseloop_pending_variant_tag` 的验收仍由 TrafficLab 仓库完成。
 
 ### 完成判定
 

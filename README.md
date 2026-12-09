@@ -4,7 +4,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；动作总数为 53。A2.1 把 Hono 路由与运行时服务迁入 core，新增 Node 22 + SQLite 自部署运行时（持久化 `queue_jobs` 队列、进程内 cron 调度器、静态托管）、根级 Dockerfile、`cl` 命令行客户端与 Docker CI smoke；Cloudflare Worker 保留为官方 demo/可选部署。当前没有在线 demo，按下方「快速开始」用 Docker 或源码自部署。
+> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；A2.0 结束时动作总数为 53。A2.1 把 Hono 路由与运行时服务迁入 core，新增 Node 22 + SQLite 自部署运行时（持久化 `queue_jobs` 队列、进程内 cron 调度器、静态托管）、根级 Dockerfile、`cl` 命令行客户端与 Docker CI smoke，并新增 case variant 标签（`variantId` / `variantKey`，create/webhook 透传、`case.list` 过滤）与按 variant 聚合的 `case.statsByVariant`；当前动作总数为 54。Cloudflare Worker 保留为官方 demo/可选部署。当前没有在线 demo，按下方「快速开始」用 Docker 或源码自部署。
 
 ## 产品定位
 
@@ -57,7 +57,7 @@ Webhook ──────┘                                       ├─ zod �
 
 | 路径 | 职责 |
 | --- | --- |
-| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 53 个动作、认证原语、连接器、快照/巡检/归因/回归消费者、QueryJudge 客户端、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
+| `packages/core` | 平台无关的领域层：Drizzle schema/迁移、命令层与 54 个动作、认证原语、连接器、快照/巡检/归因/回归消费者、QueryJudge 客户端、Cron 业务逻辑；只依赖 Drizzle/zod/WebCrypto/fetch |
 | `packages/worker` | Cloudflare 适配层：D1/KV/Queues/AI/ASSETS binding、Argon2 密码哈希、队列与 scheduled 入口；HTTP 路由来自 core |
 | `packages/server` | Node 22 自部署运行时：better-sqlite3、SQLite 会话、`queue_jobs` 持久化队列、进程内 cron 调度器与静态托管；复用 core HTTP app |
 | `packages/api-client` | 零运行时依赖的类型化 action HTTP 客户端；Web、MCP 与 CLI 共用 |
@@ -215,6 +215,56 @@ stateDiagram-v2
 - 每次状态迁移都写入 `case_events` 时间线（`transition` / `attribution` / `evidence` / `snapshot` / `note`）；`case.get` 返回时间线与当前归因，详情页据此渲染。
 - **去重**：同租户内 query 完全相同且存在未关闭 case（`status != closed`，`reopened` 算未关闭）时，`case.create` 不新建，返回既有 case 并附带 `deduped: true`，同时在其时间线追加一条 `evidence` 事件。
 - `case.list` 支持按 `status` / `source` / `severity` 过滤，并使用与审计日志一致的游标分页（`nextCursor`）。
+
+### variant 标签（A2.1）
+
+A2.1 给 case 增加可选的 variant 标签，供 TrafficLab 按 experiment / variant 切片 badcase。标签只落在 case 上，不引入关联表：`variantId` 是稳定的聚合主键，`variantKey` 是人读 key（如 `control` / `B`）。
+
+- `case.create` 接受可选的 `variantId` / `variantKey`（各 1–200 字符）；两者都不传时保持 `null`，不做推断。写入时 `variantKey` 必须与 `variantId` 同时出现，只传 `variantKey` 返回 `400 invalid_params`。
+- `POST /api/webhooks/report` 透传同名可选字段，仍只调用 `case.create`；key-only 同样返回 `400 invalid_params`。
+- `case.list` 接受可选的 `variantId` / `variantKey`，与 `status` / `source` / `severity` 同层 AND 组合，游标分页与返回形状不变。只传 `variantKey` 是有意允许的：列表查询是人工排障/搜索，key 可能跨 experiment 重复，此时返回多个 experiment 的 case；需要精确范围时同时传 `variantId`。
+- `case.get` / `case.list` 返回的 case DTO 都带 `variantId` / `variantKey`（未标注为 `null`）。本版未改 Web UI 与 CLI，`case.export` 的 CSV 也不含 variant 列。
+
+`case.statsByVariant` 是只读聚合动作（权限与 `case.list` 一致，`case.*` scope 自然覆盖），按 variant 返回总数、状态分布与严重度分布，未打标签的 case 单列 `untagged`：
+
+```http
+POST /v1/actions/case.statsByVariant
+Content-Type: application/json
+
+{
+  "from": "2026-12-01",
+  "to": "2026-12-09",
+  "variantIds": ["exp-1:control", "exp-1:B"],
+  "openOnly": true,
+  "statuses": ["new", "triaged"]
+}
+```
+
+```json
+{
+  "variants": [
+    {
+      "variantId": "exp-1:B",
+      "variantKey": "B",
+      "total": 3,
+      "byStatus": { "new": 1, "triaged": 2, "attributed": 0, "fixing": 0, "pending_regression": 0, "closed": 0, "reopened": 0 },
+      "bySeverity": { "low": 0, "medium": 1, "high": 2, "critical": 0 }
+    }
+  ],
+  "untagged": {
+    "total": 0,
+    "byStatus": { "new": 0, "triaged": 0, "attributed": 0, "fixing": 0, "pending_regression": 0, "closed": 0, "reopened": 0 },
+    "bySeverity": { "low": 0, "medium": 0, "high": 0, "critical": 0 }
+  }
+}
+```
+
+- 输入：`from` / `to`（UTC ISO 或 `YYYY-MM-DD`，按 `createdAt`；date-only `to` 覆盖整个 UTC 日）、`variantIds`（1–80 个，每个 1–200 字符；**API 校验上限为 80**，为 D1 绑定参数留余量）、`statuses`（1–7 个）、`openOnly`（`true` 等价于排除 `closed`，`reopened` 仍算未关闭）、`severity`。
+- `statuses` 与 `openOnly` 可同时使用并按 AND 组合；两者都不传时统计全部状态。`total = sum(byStatus) = sum(bySeverity)`。
+- `variantIds` 只筛选 tagged 行；出现时 `untagged` 返回全零。未出现时 `untagged` 统计全部未打标签 case（含 manual / webhook / patrol 三种 source）。
+- tagged 定义为 `variant_id IS NOT NULL`，按 `(variantId, variantKey)` 分组并按 id/key 升序稳定排序；每条 case 只计一次，不按事件展开。
+- **去重语义不变**：仍按「同租户 query 精确相同 + 未关闭 case」判定。命中既有 case 时，case 保留其创建时的 variant；本次上报的 variant 只写入 `evidence` 事件（`{ deduped: true, query, variantId?, variantKey? }`），用于保留同一 query 跨版本的关联线索，不改变聚合归属。
+- **TrafficLab 契约**：`variantId` 对 CaseLoop 是不透明字符串，TrafficLab 必须保证它在租户内跨 experiment 唯一（建议 experiment-qualified ID，如 `exp-1:B`，或 variant UUID）。若发送 `B` / `control` 这类 experiment 内重复值，多个 experiment 会合并到同一统计桶。统计口径是「case 首次创建时的 variant」，TrafficLab 需接受该口径；按每次上报/出现计数属于后续扩展。
 
 ## 被动上报与补全 Agent
 
@@ -544,7 +594,7 @@ pnpm --filter ./packages/mcp build
 }
 ```
 
-- MCP server 启动时读取 `GET /v1/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线（camelCase 保持原样），例如 `cl_case_list`、`cl_snapshot_capture`、`cl_patrolRun_list`。A2.0 共 53 个工具（M6 的 49 个 + `case.summary` / `case.export` / `patrolRun.list` / `member.update`）。外部 Agent 可以拉取待归因列表、跑归因/回归、导出 case、确认/拒绝，规格 :89 的「远程操作员」场景成立。
+- MCP server 启动时读取 `GET /v1/actions/meta`，把每个动作注册为工具：`cl_<动作名>`，点号转下划线（camelCase 保持原样），例如 `cl_case_list`、`cl_snapshot_capture`、`cl_patrolRun_list`、`cl_case_statsByVariant`。A2.0 共 53 个工具（M6 的 49 个 + `case.summary` / `case.export` / `patrolRun.list` / `member.update`）；A2.1 新增 `case.statsByVariant`（工具名 `cl_case_statsByVariant`），当前共 54 个工具。外部 Agent 可以拉取待归因列表、跑归因/回归、导出 case、按 variant 统计、确认/拒绝，规格 :89 的「远程操作员」场景成立。MCP 工具 schema 的数组只保留元素类型，不声明 `maxItems`；`variantIds` 的 80 个上限仍由动作输入校验强制。
 - MCP 使用 Bearer token，因此同样受 token scopes 与 trust 策略约束：token 没有对应 scope → `403 token_scope_denied`；调用默认 `confirm` 的动作 → `403 trust_requires_human`。需要 Agent 执行 confirm 类动作时，由管理员在 `/admin/trust` 把该动作改为 `auto`。
 - 注意：`cl_token_create` / `cl_token_list` / `cl_token_revoke` 是 session-only 动作；通过 Bearer API token 调用会返回 `403 session_required`，请在 Web UI 的「访问令牌」页创建/管理 token。
 - 可选 `CASELOOP_API_PREFIX`，默认 `/v1`；连接 A2.0 之前的服务端时设为 `/api`。
@@ -552,15 +602,15 @@ pnpm --filter ./packages/mcp build
 - worker 错误按 M1 envelope 映射为 `error: <code> (HTTP <status>)`；传输超时为 `error: timeout`。token 永远不会出现在错误信息中。
 - 也可以直接在终端运行 `CASELOOP_BASE_URL=... CASELOOP_API_TOKEN=... node packages/mcp/dist/index.js`，它会等待 stdin 上的 MCP JSON-RPC 消息。
 
-## 动作清单（A2.0）
+## 动作清单
 
-所有动作都可经 `POST /v1/actions/:name` 调用（`/api` 是冻结别名）；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是 A2.0 结束时注册的全部动作（共 53 个，含 M1 的令牌/成员、M2 的 case/连接器/快照、M3 的 trust、M4 的巡检与 LLM Provider、M5 的归因与 Playbook、M6 的回归与 QueryJudge 集成动作，以及 A2.0 的 summary/export/run history/member rename）。
+所有动作都可经 `POST /v1/actions/:name` 调用（`/api` 是冻结别名）；MCP 工具名为 `cl_` + 名称中的点号替换为下划线。下表是当前注册的全部动作（共 54 个，含 M1 的令牌/成员、M2 的 case/连接器/快照、M3 的 trust、M4 的巡检与 LLM Provider、M5 的归因与 Playbook、M6 的回归与 QueryJudge 集成动作、A2.0 的 summary/export/run history/member rename，以及 A2.1 的 `case.statsByVariant`）；A2.0 结束时为 53 个。
 
 | 领域 | 动作 |
 | --- | --- |
 | 令牌 | `token.create`、`token.list`、`token.revoke` |
 | 成员 | `member.invite`、`member.list`、`member.update`、`member.resetPassword`、`member.disable` |
-| Case | `case.create`、`case.list`、`case.get`、`case.transition`、`case.summary`、`case.export` |
+| Case | `case.create`、`case.list`、`case.get`、`case.statsByVariant`、`case.transition`、`case.summary`、`case.export` |
 | 归因 | `case.submitAttribution`、`case.confirmAttribution`、`case.rejectAttribution`、`attribution.run`、`attribution.list` |
 | 连接器 | `connector.create`、`connector.list`、`connector.update`、`connector.delete`、`connector.test` |
 | 快照 | `snapshot.capture`、`snapshot.list`、`snapshot.get` |
@@ -678,7 +728,7 @@ curl -fsS http://127.0.0.1:3100/api/health                     # {"ok":true}
 
 6. 用 `case.*` scoped token 调 `connector.create` → 应返回 `403 token_scope_denied`；调 `case.list` 应成功。
 7. 用同一 scoped token 对一个已迁移到 `triaged`、已有归因提案的 case 调 `case.confirmAttribution` → 默认应返回 `403 trust_requires_human`。在 `/admin/trust` 把 `case.confirmAttribution` 切到 `auto` 后重试 → 成功并进入 `attributed`；切回 `confirm` 后再次确认会被拒绝。
-8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回动作的默认值与当前覆盖状态（M3 验收时为 24 个，M4 为 40 个，M5 为 44 个，M6 为 49 个，A2.0 为 53 个）。
+8. 按上文构建并配置 MCP，调用 `cl_case_list` 确认返回台账数据；`cl_trust_list` 应返回动作的默认值与当前覆盖状态（M3 验收时为 24 个，M4 为 40 个，M5 为 44 个，M6 为 49 个，A2.0 为 53 个，variant tags 后为 54 个）。
 
 ## 本地端到端走查（M4 验收）
 
@@ -752,7 +802,7 @@ M6 把「验证」与「复发」接进闭环：case 修好后自动重放原始
 
 ### 动作与 UI
 
-- 新增动作：`regression.run`、`regression.list`、`qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete`（M6 动作总数 49；A2.0 另加 4 个，总数 53）。
+- 新增动作：`regression.run`、`regression.list`、`qjsIntegration.set`、`qjsIntegration.get`、`qjsIntegration.delete`（M6 动作总数 49；A2.0 另加 4 个，总数 53；A2.1 的 `case.statsByVariant` 另加 1 个，总数 54）。
 - 详情页回归卡片：run 状态/判定方式、仍命中的规则与详情、LLM 平均分/阈值/置信度/理由、降级原因、`passed → 等待人工确认关闭`、`failed → 已退回修复`、`error → reason 中文映射`；QJ 区展示 pending/failed/done 与指标。
 - `/admin/qj-integration`：服务地址、项目 ID、token（保存时必须重填）、判定模式、1/2 个 LLM 配置 ID，保存/删除/刷新。
 
