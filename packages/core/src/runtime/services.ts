@@ -1,3 +1,4 @@
+import type { Database } from "../db/database";
 import type {
   AttributionQueueMessage,
   EnrichQueueMessage,
@@ -46,4 +47,38 @@ export interface ActionServices {
   attributionQueue?: JobQueue<AttributionQueueMessage>;
   regressionQueue?: JobQueue<RegressionQueueMessage>;
   ai?: AiRunner;
+}
+
+/** Configuration every runtime adapter supplies. */
+export interface CoreConfig {
+  credentialKey?: string;
+  secureCookies?: boolean; // default true
+}
+
+/** Everything an HTTP app or queue consumer needs from its runtime. */
+export interface CoreServices {
+  db: Database;
+  sessions: SessionStore;
+  passwords: PasswordHasher;
+  config: CoreConfig;
+  queues: {
+    enrich?: JobQueue<EnrichQueueMessage>;
+    patrol?: JobQueue<PatrolQueueMessage>;
+    attribution?: JobQueue<AttributionQueueMessage>;
+    regression?: JobQueue<RegressionQueueMessage>;
+  };
+  ai?: AiRunner;
+  fetchFn?: typeof fetch;
+}
+
+/** Narrows runtime services to the action-facing subset. */
+export function actionServices(services: CoreServices): ActionServices {
+  return {
+    credentialKey: services.config.credentialKey,
+    enrichQueue: services.queues.enrich,
+    patrolQueue: services.queues.patrol,
+    attributionQueue: services.queues.attribution,
+    regressionQueue: services.queues.regression,
+    ai: services.ai,
+  };
 }
