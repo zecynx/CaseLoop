@@ -33,8 +33,8 @@ export async function startServer(
 ): Promise<RunningServer> {
   const { raw, db } = openDatabase(config.databasePath);
 
-  let runtime: ServerRuntime;
-  let scheduler: Scheduler;
+  let runtime: ServerRuntime | undefined;
+  let scheduler: Scheduler | undefined;
   try {
     migrateDatabase(db, config.migrationsDir);
     ensureSessionSchema(raw);
@@ -53,19 +53,25 @@ export async function startServer(
       Object.values(runtime.queues).map((queue) => queue.recover()),
     );
 
-    // Resume the recovered work immediately; without this kick a pending row
-    // would wait for an unrelated future `send`. Live jobs are tracked by
-    // `idle`, so shutdown still drains them.
+    // Start one autonomous drain loop per queue: recovered rows resume now,
+    // and delayed/retry rows are picked up when their `availableAt` arrives.
     for (const queue of Object.values(runtime.queues)) {
-      void queue.dispatch().catch((error: unknown) => {
-        console.error("queue: startup dispatch failed", error);
-      });
+      queue.start();
     }
 
     scheduler = startScheduler({ db, queues: runtime.services.queues });
   } catch (err) {
+    scheduler?.stop();
+    if (runtime !== undefined) {
+      for (const queue of Object.values(runtime.queues)) queue.stop();
+    }
     raw.close();
     throw err;
+  }
+
+  if (runtime === undefined || scheduler === undefined) {
+    raw.close();
+    throw new Error("server runtime failed to initialize");
   }
 
   const app = createHttpApp({
@@ -91,6 +97,7 @@ export async function startServer(
   } catch (err) {
     // A startup failure must release every handle instead of hanging.
     scheduler.stop();
+    for (const queue of Object.values(runtime.queues)) queue.stop();
     (server as HttpServer).closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     raw.close();
@@ -110,9 +117,10 @@ export async function startServer(
     url: `http://127.0.0.1:${port}`,
     close(): Promise<void> {
       closePromise ??= (async () => {
-        // Stop new ticks and HTTP work first, then let claimed jobs settle
-        // before the database goes away.
+        // Stop new scheduler ticks and queue polls, plus HTTP work, then let
+        // claimed jobs settle before the database goes away.
         scheduler.stop();
+        for (const queue of Object.values(runtime.queues)) queue.stop();
 
         // Keep-alive sockets (fetch/undici) would otherwise hold
         // `server.close()` open until their idle timeout.

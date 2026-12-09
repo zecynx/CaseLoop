@@ -5,6 +5,8 @@ import type { Database, JobQueue } from "@caseloop/core";
 const MAX_ATTEMPTS = 3;
 const MAX_ERROR_LENGTH = 500;
 const DEFAULT_RETRY_DELAYS_MS = [1_000, 5_000];
+/** Default autonomous drain cadence; short enough for delayed QJ polls. */
+const DEFAULT_DISPATCH_INTERVAL_MS = 500;
 
 export type DbQueueName =
   | "case-enrich"
@@ -56,6 +58,10 @@ export interface DbQueue<T> extends JobQueue<T> {
   dispatch(): Promise<void>;
   idle(): Promise<void>;
   recover(): Promise<void>;
+  /** Starts the autonomous drain loop (idempotent). */
+  start(intervalMs?: number): void;
+  /** Stops the autonomous drain loop; in-flight work still settles. */
+  stop(): void;
 }
 
 export interface DbQueueOptions<T> {
@@ -107,6 +113,8 @@ export function createDbQueue<T>(opts: DbQueueOptions<T>): DbQueue<T> {
     opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   const active = new Set<Promise<void>>();
   let inFlight = 0;
+  let runningDispatch: Promise<void> | undefined;
+  let loopTimer: NodeJS.Timeout | undefined;
 
   function retryDelayMs(attempts: number): number {
     const delay = retryDelaysMs[attempts - 1];
@@ -197,43 +205,63 @@ export function createDbQueue<T>(opts: DbQueueOptions<T>): DbQueue<T> {
     await opts.limiter.run(() => run(row));
   }
 
-  async function dispatch(): Promise<void> {
-    const started: Promise<void>[] = [];
-
+  /**
+   * Drains due work wave by wave until `claimDue` returns null, so a backlog
+   * larger than `concurrency` is fully resumed instead of stalling after one
+   * wave. Concurrent `dispatch()` calls join the same drain.
+   */
+  async function drain(): Promise<void> {
     for (;;) {
-      if (inFlight >= concurrency) break;
+      const batch: Promise<void>[] = [];
 
-      // Reserve the slot before awaiting the claim so a concurrent dispatch
-      // observes the reservation instead of over-claiming.
-      inFlight += 1;
-      let row: QueueRow | null;
-      try {
-        row = await claimDue(now());
-      } catch (error) {
-        inFlight -= 1;
-        throw error;
-      }
-      if (row === null) {
-        inFlight -= 1;
-        break;
+      while (inFlight < concurrency) {
+        // Reserve the slot before awaiting the claim so a concurrent caller
+        // observes the reservation instead of over-claiming.
+        inFlight += 1;
+        let row: QueueRow | null;
+        try {
+          row = await claimDue(now());
+        } catch (error) {
+          inFlight -= 1;
+          await Promise.allSettled(batch);
+          throw error;
+        }
+        if (row === null) {
+          inFlight -= 1;
+          break;
+        }
+
+        const task = execute(row).finally(() => {
+          inFlight -= 1;
+          active.delete(task);
+        });
+        active.add(task);
+        batch.push(task);
       }
 
-      const task = execute(row).finally(() => {
-        inFlight -= 1;
-        active.delete(task);
-      });
-      active.add(task);
-      started.push(task);
+      if (batch.length === 0) return;
+      await Promise.allSettled(batch);
     }
+  }
 
-    await Promise.all(started);
+  function dispatch(): Promise<void> {
+    runningDispatch ??= drain().finally(() => {
+      runningDispatch = undefined;
+    });
+    return runningDispatch;
   }
 
   async function idle(): Promise<void> {
-    // `inFlight` includes a dispatch that has reserved a slot but has not yet
-    // claimed/attached its promise, so cover that gap too.
-    while (inFlight > 0 || active.size > 0) {
-      if (active.size > 0) {
+    // `runningDispatch` covers the gap between drain waves; `inFlight` covers
+    // a reserved slot whose task is not attached yet.
+    while (
+      runningDispatch !== undefined ||
+      inFlight > 0 ||
+      active.size > 0
+    ) {
+      if (runningDispatch !== undefined) {
+        await runningDispatch.catch(() => {});
+      } else if (active.size > 0) {
         await Promise.allSettled([...active]);
       } else {
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -268,6 +296,33 @@ export function createDbQueue<T>(opts: DbQueueOptions<T>): DbQueue<T> {
 
     dispatch,
     idle,
+
+    start(intervalMs = DEFAULT_DISPATCH_INTERVAL_MS) {
+      if (loopTimer !== undefined) return;
+      if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+        throw new Error("queue interval must be a positive number");
+      }
+
+      const tick = () => {
+        void dispatch().catch((error: unknown) => {
+          console.error(
+            `queue ${queue}: periodic dispatch failed: ${sanitizeError(error)}`,
+          );
+        });
+      };
+
+      // Process already-due rows immediately, then keep polling for delayed
+      // and retry rows whose `availableAt` has not arrived yet.
+      tick();
+      loopTimer = setInterval(tick, intervalMs);
+      loopTimer.unref?.();
+    },
+
+    stop() {
+      if (loopTimer === undefined) return;
+      clearInterval(loopTimer);
+      loopTimer = undefined;
+    },
 
     async recover() {
       await db

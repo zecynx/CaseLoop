@@ -13,6 +13,18 @@ function openTestDatabase() {
   return handle;
 }
 
+async function waitFor(
+  predicate: () => Promise<boolean> | boolean,
+  timeoutMs = 2_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("condition not met before timeout");
+}
+
 describe("durable queue", () => {
   it("persists, delays, retries and recovers pending work", async () => {
     const { db, raw } = openTestDatabase();
@@ -138,6 +150,71 @@ describe("durable queue", () => {
       expect(rows).toHaveLength(4);
       expect(rows.every((row) => row.status === "done")).toBe(true);
       expect(rows.every((row) => row.attempts === 1)).toBe(true);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it("processes a delayed job autonomously through the started loop", async () => {
+    const { db, raw } = openTestDatabase();
+    try {
+      const seen: string[] = [];
+      const queue = createDbQueue<{ value: string }>({
+        db,
+        queue: "case-enrich",
+        concurrency: 1,
+        autoDispatch: false,
+        consumer: async (body) => {
+          seen.push(body.value);
+        },
+      });
+
+      queue.start(5);
+      try {
+        await queue.send({ value: "late" }, { delaySeconds: 0.05 });
+        await waitFor(async () => {
+          const [row] = await db.select().from(queueJobs);
+          return row?.status === "done";
+        });
+        expect(seen).toEqual(["late"]);
+      } finally {
+        queue.stop();
+      }
+    } finally {
+      raw.close();
+    }
+  });
+
+  it("drains a backlog larger than concurrency through the started loop", async () => {
+    const { db, raw } = openTestDatabase();
+    try {
+      const seen: string[] = [];
+      const queue = createDbQueue<{ value: string }>({
+        db,
+        queue: "case-enrich",
+        concurrency: 1,
+        autoDispatch: false,
+        consumer: async (body) => {
+          seen.push(body.value);
+        },
+      });
+
+      for (const value of ["a", "b", "c"]) {
+        await queue.send({ value });
+      }
+
+      queue.start(5);
+      try {
+        await waitFor(async () => {
+          const rows = await db.select().from(queueJobs);
+          return rows.length === 3 && rows.every((row) => row.status === "done");
+        });
+        expect(seen.sort()).toEqual(["a", "b", "c"]);
+        const rows = await db.select().from(queueJobs);
+        expect(rows.every((row) => row.attempts === 1)).toBe(true);
+      } finally {
+        queue.stop();
+      }
     } finally {
       raw.close();
     }
