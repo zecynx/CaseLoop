@@ -18,6 +18,8 @@ export interface Env {
   ASSETS: Fetcher;
   /** AES-256-GCM key for connector credentials: 64 hex or 44 base64 chars. */
   CREDENTIAL_KEY?: string;
+  /** Set to the literal "false" to omit the Secure flag from session cookies. */
+  COOKIE_SECURE?: string;
   /** Queue produced by case.create and consumed by the enrichment agent. */
   CASE_ENRICH?: Queue<EnrichQueueMessage>;
   /** Queue produced by the patrol dispatcher and consumed by the patrol agent. */

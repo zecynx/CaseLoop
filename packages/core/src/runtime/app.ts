@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { authRoutes, setupRoutes } from "../routes/auth";
 import { type AppEnv, withServices } from "./context";
 import type { CoreServices } from "./services";
 
@@ -21,6 +22,8 @@ export function createApp(
 
   const api = new Hono<AppEnv>();
   api.get("/health", (c) => c.json({ ok: true }));
+  api.route("/auth", authRoutes);
+  api.route("/setup", setupRoutes);
   app.route("/v1", api);
   app.route("/api", api);
   return app;
