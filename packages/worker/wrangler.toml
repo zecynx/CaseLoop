@@ -67,3 +67,73 @@ binding = "AI"
 # Every 5 minutes: dispatch due patrol tasks to CASE_PATROL.
 [triggers]
 crons = ["23 * * * *", "*/5 * * * *"]
+
+# ---------------------------------------------------------------------------
+# Official demo instance (public showcase). Deploy with
+# `wrangler deploy --env demo` / `pnpm --filter worker run deploy:demo`.
+# Named environments do NOT inherit bindings, so everything is redeclared.
+# DEMO_MODE lives only here: the default deploy and Node self-host stay inert.
+# ---------------------------------------------------------------------------
+[env.demo]
+name = "caseloop"
+
+[env.demo.vars]
+DEMO_MODE = "true"
+DEMO_BASE_URL = "https://caseloop.wangzixin1113.workers.dev"
+
+[[env.demo.d1_databases]]
+binding = "DB"
+database_name = "caseloop-db"
+database_id = "27159f0f-06b3-471b-9d06-dc42e0fa22fa"
+migrations_dir = "../core/drizzle"
+
+[[env.demo.kv_namespaces]]
+binding = "SESSIONS"
+id = "774e8f6d12c947c9bda0fe929c16acba"
+
+[env.demo.assets]
+binding = "ASSETS"
+directory = "../web/dist"
+not_found_handling = "single-page-application"
+
+[[env.demo.queues.producers]]
+binding = "CASE_ENRICH"
+queue = "case-enrich"
+
+[[env.demo.queues.consumers]]
+queue = "case-enrich"
+max_batch_size = 10
+max_retries = 3
+
+[[env.demo.queues.producers]]
+binding = "CASE_PATROL"
+queue = "case-patrol"
+
+[[env.demo.queues.consumers]]
+queue = "case-patrol"
+max_batch_size = 10
+max_retries = 3
+
+[[env.demo.queues.producers]]
+binding = "CASE_ATTRIBUTION"
+queue = "case-attribution"
+
+[[env.demo.queues.consumers]]
+queue = "case-attribution"
+max_batch_size = 10
+max_retries = 3
+
+[[env.demo.queues.producers]]
+binding = "CASE_REGRESSION"
+queue = "case-regression"
+
+[[env.demo.queues.consumers]]
+queue = "case-regression"
+max_batch_size = 10
+max_retries = 3
+
+[env.demo.ai]
+binding = "AI"
+
+[env.demo.triggers]
+crons = ["23 * * * *", "*/5 * * * *", "47 3 * * *"]

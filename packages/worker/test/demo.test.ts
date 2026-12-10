@@ -67,4 +67,11 @@ describe("demo worker routes", () => {
     );
     expect(allowed.status).toBe(200);
   });
+
+  it("reports demo status for both environments", async () => {
+    const demo = await app.request("https://example.com/api/demo/status", {}, DEMO_ENV);
+    expect(await demo.json()).toEqual({ demo: true, resetCron: "47 3 * * *" });
+    const plain = await app.request("https://example.com/api/demo/status", {}, env as Env);
+    expect(await plain.json()).toEqual({ demo: false });
+  });
 });
