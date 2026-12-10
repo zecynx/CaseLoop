@@ -31,12 +31,15 @@ export async function handleQueue(
   const runtime = buildServices(env);
   const db = runtime.db;
   const services: ActionServices = actionServices(runtime);
+  // Demo mode replaces this with an in-process fixture fetch; production
+  // keeps the global fetch.
+  const fetchFn = runtime.fetchFn ?? fetch;
 
   if (batch.queue === "case-enrich") {
     for (const message of batch.messages) {
       try {
         await processEnrichMessage(
-          { db, services, fetchFn: fetch },
+          { db, services, fetchFn },
           message.body as EnrichMessageBody,
         );
         message.ack();
@@ -52,7 +55,7 @@ export async function handleQueue(
     for (const message of batch.messages) {
       try {
         await processPatrolMessage(
-          { db, services, fetchFn: fetch },
+          { db, services, fetchFn },
           message.body as PatrolQueueMessage,
         );
         message.ack();
@@ -68,7 +71,7 @@ export async function handleQueue(
     for (const message of batch.messages) {
       try {
         await processAttributionMessage(
-          { db, services, fetchFn: fetch },
+          { db, services, fetchFn },
           message.body as AttributionQueueMessage,
         );
         message.ack();
@@ -84,7 +87,7 @@ export async function handleQueue(
     for (const message of batch.messages) {
       try {
         await processRegressionMessage(
-          { db, services, fetchFn: fetch },
+          { db, services, fetchFn },
           message.body as RegressionQueueMessage,
         );
         message.ack();
