@@ -1101,7 +1101,7 @@ export default {
         codeApi: "POST /v1/actions/case.transition",
         codeMcp: "cl_case_transition",
         codeCli: "cl case transition <id> --to fixing",
-        bullet1: "Web UI、MCP 与 CLI 共用 @caseloop/api-client",
+        bullet1: "Web UI、MCP 与 CLI 共用 {'@'}caseloop/api-client",
         bullet2: "Bearer token 带 scopes 与 trust 策略",
         bullet3: "审计日志 append-only，凭据自动脱敏",
       },
