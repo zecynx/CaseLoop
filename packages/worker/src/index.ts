@@ -1,3 +1,4 @@
+import { DEMO_RESET_CRON, isDemoMode, seedDemoData } from "@caseloop/core";
 import { runSnapshotRetention } from "@caseloop/core/cron/cleanup";
 import {
   dispatchDuePatrolTasks,
@@ -45,6 +46,26 @@ export function handleScheduled(
         ),
       );
       break;
+    case DEMO_RESET_CRON: {
+      const runtime = buildServices(env);
+      if (isDemoMode(runtime.config)) {
+        const { credentialKey, demoBaseUrl } = runtime.config;
+        if (credentialKey !== undefined && demoBaseUrl !== undefined) {
+          ctx.waitUntil(
+            seedDemoData(runtime.db, {
+              passwords: runtime.passwords,
+              credentialKey,
+              baseUrl: demoBaseUrl,
+            }).catch((error) => console.error(sanitizeError(error))),
+          );
+        } else {
+          console.error(
+            "demo reset: CREDENTIAL_KEY or DEMO_BASE_URL is missing",
+          );
+        }
+      }
+      break;
+    }
     default:
       // Unknown cron: nothing to do.
       break;
