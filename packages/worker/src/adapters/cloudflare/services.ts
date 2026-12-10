@@ -11,7 +11,7 @@ import type {
   CoreServices,
   JobQueue,
 } from "@caseloop/core/runtime/services";
-import { selectPasswordHasher } from "@caseloop/core";
+import { createDemoFetch, selectPasswordHasher } from "@caseloop/core";
 import type { Env } from "../../env";
 import { createDb } from "./db";
 import { passwordHasher } from "./passwords";
@@ -97,6 +97,9 @@ export function buildServices(env: Env): CoreServices {
       regression: env.CASE_REGRESSION,
     },
     ai: env.AI,
-    fetchFn: fetch,
+    fetchFn:
+      demoMode && env.DEMO_BASE_URL !== undefined
+        ? createDemoFetch(env.DEMO_BASE_URL)
+        : fetch,
   };
 }

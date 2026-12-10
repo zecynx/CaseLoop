@@ -8,6 +8,7 @@ export * from "./auth/token";
 export * from "./db/database";
 export * from "./db/errors";
 export * from "./db/schema";
+export * from "./demo/fetch";
 export * from "./demo/gate";
 export * from "./demo/seed";
 export * from "./errors";
