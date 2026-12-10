@@ -132,6 +132,15 @@ export function demoResultsFor(query: string): DemoProduct[] {
   return DEMO_SEARCH_RESULTS[query] ?? GENERIC_RESULTS;
 }
 
+/** Deterministic search response for the demo connector. */
+export function demoSearch(
+  query: string,
+  size: number,
+): { data: DemoProduct[] } {
+  const limit = Math.max(1, Math.min(Number.isFinite(size) ? size : 10, 20));
+  return { data: demoResultsFor(query).slice(0, limit) };
+}
+
 export interface DemoCaseSpec {
   id: string;
   query: string;
