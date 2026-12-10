@@ -1,3 +1,9 @@
+import type {
+  CaseSeverity,
+  CaseSource,
+  CaseStatus,
+} from "../db/schema";
+
 /**
  * Fictional e-commerce catalog used by the demo. Every product, brand and
  * query is invented; nothing here should resemble a real customer's data.
@@ -125,3 +131,146 @@ export const DEMO_SEARCH_RESULTS: Record<string, DemoProduct[]> = {
 export function demoResultsFor(query: string): DemoProduct[] {
   return DEMO_SEARCH_RESULTS[query] ?? GENERIC_RESULTS;
 }
+
+export interface DemoCaseSpec {
+  id: string;
+  query: string;
+  title: string;
+  description: string;
+  source: CaseSource;
+  status: CaseStatus;
+  severity: CaseSeverity;
+  ageDays: number;
+  recurrenceCount?: number;
+  variantId?: string;
+  variantKey?: string;
+}
+
+/** The 12-case demo narrative from the design spec §6.4. */
+export const DEMO_CASES: DemoCaseSpec[] = [
+  {
+    id: "demo-case-01",
+    query: "无线蓝牙耳机",
+    title: "无线蓝牙耳机搜索出现零结果",
+    description: "大促期间核心词搜索无结果，疑似索引切换异常。",
+    source: "patrol",
+    status: "reopened",
+    severity: "critical",
+    ageDays: 12,
+    recurrenceCount: 1,
+  },
+  {
+    id: "demo-case-02",
+    query: "女士羊毛大衣",
+    title: "羊毛大衣搜索混入针织衫",
+    description: "搜索女士羊毛大衣，结果前两位均为针织衫。",
+    source: "manual",
+    status: "attributed",
+    severity: "high",
+    ageDays: 9,
+  },
+  {
+    id: "demo-case-03",
+    query: "儿童保温杯",
+    title: "儿童保温杯结果与查询不相关",
+    description: "搜索结果混入成人保温杯和杯套。",
+    source: "webhook",
+    status: "triaged",
+    severity: "medium",
+    ageDays: 2,
+  },
+  {
+    id: "demo-case-04",
+    query: "iPhone 15 手机壳",
+    title: "手机壳搜索结果缺货",
+    description: "多个颜色缺货，用户反馈找不到可购买商品。",
+    source: "manual",
+    status: "new",
+    severity: "low",
+    ageDays: 0,
+  },
+  {
+    id: "demo-case-05",
+    query: "猫粮 10kg",
+    title: "猫粮大包装排序靠后",
+    description: "10kg 猫粮排在 2kg 小包装之后。",
+    source: "patrol",
+    status: "pending_regression",
+    severity: "high",
+    ageDays: 6,
+  },
+  {
+    id: "demo-case-06",
+    query: "空调 1.5匹",
+    title: "空调匹数属性缺失",
+    description: "部分商品标题未写匹数，搜索 1.5 匹时召回不到。",
+    source: "manual",
+    status: "closed",
+    severity: "medium",
+    ageDays: 14,
+  },
+  {
+    id: "demo-case-07",
+    query: "露营帐篷",
+    title: "帐篷搜索结果类目错误",
+    description: "搜索结果出现天幕和折叠椅，帐篷排在后页。",
+    source: "patrol",
+    status: "fixing",
+    severity: "medium",
+    ageDays: 7,
+  },
+  {
+    id: "demo-case-08",
+    query: "防晒霜 50ml",
+    title: "防晒霜容量排序异常",
+    description: "50ml 规格排在 100ml 之后。",
+    source: "manual",
+    status: "attributed",
+    severity: "low",
+    ageDays: 4,
+  },
+  {
+    id: "demo-case-09",
+    query: "机械键盘 87键",
+    title: "机械键盘配列识别错误",
+    description: "87 键搜索出现 104 键和鼠标。",
+    source: "webhook",
+    status: "triaged",
+    severity: "high",
+    ageDays: 1,
+  },
+  {
+    id: "demo-case-10",
+    query: "婴儿纸尿裤",
+    title: "纸尿裤尺码召回缺失",
+    description: "L 码纸尿裤未召回。",
+    source: "patrol",
+    status: "new",
+    severity: "low",
+    ageDays: 0,
+  },
+  {
+    id: "demo-case-11",
+    query: "运动鞋 42码",
+    title: "运动鞋尺码过滤失效",
+    description: "筛选 42 码后仍出现 38 码。",
+    source: "manual",
+    status: "fixing",
+    severity: "critical",
+    ageDays: 8,
+    variantId: "exp-0912:B",
+    variantKey: "B",
+  },
+  {
+    id: "demo-case-12",
+    query: "咖啡豆 1kg",
+    title: "咖啡豆产地同义词缺失",
+    description: "搜索耶加雪菲没有召回对应咖啡豆。",
+    source: "manual",
+    status: "closed",
+    severity: "medium",
+    ageDays: 11,
+    variantId: "exp-0912:control",
+    variantKey: "control",
+  },
+];
