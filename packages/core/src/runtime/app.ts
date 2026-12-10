@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { actionRoutes } from "../routes/actions";
 import { auditRoutes } from "../routes/audit";
 import { authRoutes, setupRoutes } from "../routes/auth";
+import { demoRoutes } from "../routes/demo";
 import { webhookRoutes } from "../routes/webhooks";
 import { type AppEnv, withServices } from "./context";
 import { sanitizeError } from "./errors";
@@ -48,6 +49,9 @@ export function createApp(
   api.route("/actions", actionRoutes);
   api.route("/webhooks", webhookRoutes);
   api.route("/audit-logs", auditRoutes);
+  // Public demo endpoints (status is world-readable; reset/search/LLM carry
+  // their own guards). Inert unless DEMO_MODE=true.
+  api.route("/demo", demoRoutes);
   app.route("/v1", api);
   app.route("/api", api);
   return app;
