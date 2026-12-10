@@ -53,6 +53,12 @@ export interface ActionServices {
 export interface CoreConfig {
   credentialKey?: string;
   secureCookies?: boolean; // default true
+  /** Demo-only switch; never true for self-hosted/default deployments. */
+  demoMode?: boolean;
+  /** Bearer secret for POST /api/demo/reset. */
+  demoResetToken?: string;
+  /** Public origin the demo connector/LLM providers point back to. */
+  demoBaseUrl?: string;
 }
 
 /** Everything an HTTP app or queue consumer needs from its runtime. */

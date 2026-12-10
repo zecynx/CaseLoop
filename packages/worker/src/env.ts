@@ -30,6 +30,12 @@ export interface Env {
   CASE_REGRESSION?: Queue<RegressionQueueMessage>;
   /** Workers AI binding for LLM judging; rules run without it. */
   AI?: Ai;
+  /** Demo-only switch; set only in the [env.demo] wrangler block. */
+  DEMO_MODE?: string;
+  /** Bearer secret for POST /api/demo/reset. */
+  DEMO_RESET_TOKEN?: string;
+  /** Public origin used by seeded demo connector/LLM endpoints. */
+  DEMO_BASE_URL?: string;
   /**
    * Test-only binding: drizzle migrations injected by vitest.config.ts via
    * `readD1Migrations`, then applied by each test file's `beforeAll`.

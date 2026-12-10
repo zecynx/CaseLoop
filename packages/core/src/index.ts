@@ -2,6 +2,7 @@ import "./actions/index";
 
 export * from "./actions";
 export * from "./auth/bootstrap";
+export * from "./auth/password-hasher";
 export * from "./auth/session";
 export * from "./auth/token";
 export * from "./db/database";

@@ -11,6 +11,7 @@ import type {
   CoreServices,
   JobQueue,
 } from "@caseloop/core/runtime/services";
+import { selectPasswordHasher } from "@caseloop/core";
 import type { Env } from "../../env";
 import { createDb } from "./db";
 import { passwordHasher } from "./passwords";
@@ -77,13 +78,17 @@ export function actionServices(
 
 /** Builds the runtime services handed to the core HTTP app and consumers. */
 export function buildServices(env: Env): CoreServices {
+  const demoMode = env.DEMO_MODE === "true";
   return {
     db: createDb(env),
     sessions: env.SESSIONS,
-    passwords: passwordHasher,
+    passwords: selectPasswordHasher(demoMode, passwordHasher),
     config: {
       credentialKey: env.CREDENTIAL_KEY,
       secureCookies: env.COOKIE_SECURE !== "false",
+      demoMode,
+      demoResetToken: env.DEMO_RESET_TOKEN,
+      demoBaseUrl: env.DEMO_BASE_URL,
     },
     queues: {
       enrich: env.CASE_ENRICH,
