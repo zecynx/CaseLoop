@@ -424,16 +424,20 @@ export async function seedDemoCases(
     let fromStatus: CaseStatus = "new";
     let transitionAt = addHours(base, 2);
     for (const toStatus of TRANSITION_CHAINS[spec.status]) {
+      // Capture per-iteration values: the insert builder runs later, after
+      // the loop variables have advanced.
+      const previous = fromStatus;
+      const at = transitionAt;
       eventBuilders.push((tx) =>
         tx.insert(caseEvents).values({
           id: `demo-evt-${spec.id}-to-${toStatus}`,
           caseId: spec.id,
           ...actor,
           kind: "transition",
-          fromStatus,
+          fromStatus: previous,
           toStatus,
-          payload: JSON.stringify({ reason: `demo ${fromStatus} -> ${toStatus}` }),
-          createdAt: transitionAt,
+          payload: JSON.stringify({ reason: `demo ${previous} -> ${toStatus}` }),
+          createdAt: at,
         }),
       );
       fromStatus = toStatus;

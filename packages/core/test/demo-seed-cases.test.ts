@@ -50,4 +50,27 @@ describe("seedDemoCases", () => {
     expect((await db.select().from(snapshots)).length).toBeGreaterThanOrEqual(20);
     expect(await db.select().from(regressionRuns)).toHaveLength(5);
   });
+
+  it("keeps each transition's from/to status", async () => {
+    const { db } = createTestDatabase();
+    await seedDemoBase(db, deps);
+    await seedDemoCases(db, deps);
+
+    const events = await db
+      .select()
+      .from(caseEvents)
+      .where(eq(caseEvents.caseId, "demo-case-06"));
+    const transitions = events
+      .filter((event) => event.kind === "transition")
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((event) => [event.fromStatus, event.toStatus]);
+    expect(transitions).toEqual([
+      [null, "new"],
+      ["new", "triaged"],
+      ["triaged", "attributed"],
+      ["attributed", "fixing"],
+      ["fixing", "pending_regression"],
+      ["pending_regression", "closed"],
+    ]);
+  });
 });
