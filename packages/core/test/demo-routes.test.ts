@@ -42,4 +42,16 @@ describe("demo data source routes", () => {
     expect(JSON.parse(body.choices[0].message.content).category).toBe("召回");
     expect((await a.request("/api/demo/llm/v1/chat/completions", { method: "POST", body: "{" })).status).toBe(400);
   });
+
+  it("rejects non-object JSON bodies with 400", async () => {
+    const a = app(true);
+    for (const body of ["null", "[]", "true"]) {
+      const res = await a.request("/api/demo/llm/v1/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(res.status).toBe(400);
+    }
+  });
 });

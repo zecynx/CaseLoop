@@ -33,6 +33,20 @@ describe("createDemoFetch", () => {
     expect(fallback).not.toHaveBeenCalled();
   });
 
+  it("returns 400 for non-object LLM bodies", async () => {
+    const fallback = vi.fn(async () => new Response("fallback"));
+    const fetchFn = createDemoFetch(BASE, fallback);
+    for (const body of ["null", "[]", "true"]) {
+      const res = await fetchFn(`${BASE}/api/demo/llm/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it("delegates unrelated URLs to the fallback fetch", async () => {
     const fallback = vi.fn(async () => new Response("ok"));
     const fetchFn = createDemoFetch(BASE, fallback);

@@ -9,6 +9,7 @@ import {
   patrolQueries,
   patrolRuns,
   patrolTasks,
+  snapshots,
 } from "../src/db/schema";
 import { DEMO_TENANT_ID } from "../src/demo/constants";
 import { createTestDatabase } from "./support/sqlite";
@@ -54,6 +55,50 @@ describe("seedDemoData", () => {
     expect(hits.filter((h) => h.caseId !== null)).toHaveLength(4);
     expect(hits.filter((h) => h.caseId === null)).toHaveLength(1);
     expect(hits.filter((h) => h.snapshotId !== null).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("keeps patrol hits between run bounds and before the case they open", async () => {
+    const { db } = createTestDatabase();
+    await seedDemoData(db, deps);
+    const runs = await db.select().from(patrolRuns);
+    const hits = await db.select().from(patrolHits);
+    const allCases = await db.select().from(cases);
+    const events = await db.select().from(caseEvents);
+    const snaps = await db.select().from(snapshots);
+
+    for (const hit of hits) {
+      const run = runs.find((entry) => entry.id === hit.runId);
+      expect(run).toBeDefined();
+      expect(hit.createdAt.getTime()).toBeGreaterThanOrEqual(
+        run!.startedAt.getTime(),
+      );
+      if (run!.finishedAt !== null) {
+        expect(hit.createdAt.getTime()).toBeLessThanOrEqual(
+          run!.finishedAt.getTime(),
+        );
+      }
+      if (hit.snapshotId !== null) {
+        const snap = snaps.find((entry) => entry.id === hit.snapshotId);
+        expect(snap).toBeDefined();
+        expect(snap!.createdAt.getTime()).toBeLessThanOrEqual(
+          hit.createdAt.getTime(),
+        );
+      }
+    }
+
+    for (const id of ["demo-case-05", "demo-case-07", "demo-case-10"]) {
+      const hit = hits.find((entry) => entry.caseId === id)!;
+      const row = allCases.find((entry) => entry.id === id)!;
+      expect(hit.createdAt.getTime()).toBeLessThanOrEqual(
+        row.createdAt.getTime(),
+      );
+    }
+
+    const hit1 = hits.find((entry) => entry.caseId === "demo-case-01")!;
+    const reopen = events.find(
+      (event) => event.caseId === "demo-case-01" && event.toStatus === "reopened",
+    )!;
+    expect(hit1.createdAt.getTime()).toBeLessThan(reopen.createdAt.getTime());
   });
 
   it("wipes visitor-created cases and their timeline rows", async () => {

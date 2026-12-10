@@ -51,6 +51,87 @@ describe("seedDemoCases", () => {
     expect(await db.select().from(regressionRuns)).toHaveLength(5);
   });
 
+  it("keeps the closed-loop chronology and the #7 auto-return", async () => {
+    const { db } = createTestDatabase();
+    await seedDemoBase(db, deps);
+    await seedDemoCases(db, deps);
+
+    const allCases = await db.select().from(cases);
+    const allEvents = await db.select().from(caseEvents);
+    const attrs = await db.select().from(attributions);
+    const runs = await db.select().from(regressionRuns);
+
+    for (const row of allCases) {
+      const events = allEvents.filter((event) => event.caseId === row.id);
+      const latest = Math.max(
+        ...events.map((event) => event.createdAt.getTime()),
+        row.createdAt.getTime(),
+      );
+      expect(row.updatedAt.getTime()).toBeGreaterThanOrEqual(latest);
+
+      const attributed = events.find(
+        (event) => event.kind === "transition" && event.toStatus === "attributed",
+      );
+      const confirmed = attrs.find(
+        (attr) => attr.caseId === row.id && attr.status === "confirmed",
+      );
+      if (attributed !== undefined && confirmed !== undefined) {
+        expect(confirmed.createdAt.getTime()).toBeLessThanOrEqual(
+          attributed.createdAt.getTime(),
+        );
+      }
+
+      const pending = events.find(
+        (event) =>
+          event.kind === "transition" && event.toStatus === "pending_regression",
+      );
+      const run = runs.find((entry) => entry.caseId === row.id);
+      if (pending !== undefined && run !== undefined) {
+        expect(run.startedAt.getTime()).toBeGreaterThanOrEqual(
+          pending.createdAt.getTime(),
+        );
+      }
+    }
+
+    const c7Events = allEvents
+      .filter(
+        (event) =>
+          event.caseId === "demo-case-07" && event.kind === "transition",
+      )
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    expect(c7Events.map((event) => [event.fromStatus, event.toStatus])).toContainEqual([
+      "pending_regression",
+      "fixing",
+    ]);
+    const pending7 = c7Events.find(
+      (event) => event.toStatus === "pending_regression",
+    )!;
+    const return7 = c7Events.find(
+      (event) =>
+        event.fromStatus === "pending_regression" && event.toStatus === "fixing",
+    )!;
+    const run7 = runs.find((entry) => entry.caseId === "demo-case-07")!;
+    expect(run7.startedAt.getTime()).toBeGreaterThan(
+      pending7.createdAt.getTime(),
+    );
+    expect(run7.startedAt.getTime()).toBeLessThan(return7.createdAt.getTime());
+
+    const c1Events = allEvents
+      .filter(
+        (event) =>
+          event.caseId === "demo-case-01" && event.kind === "transition",
+      )
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    const closed1 = c1Events.find((event) => event.toStatus === "closed")!;
+    const reopened1 = c1Events.find((event) => event.toStatus === "reopened")!;
+    expect(reopened1.createdAt.getTime()).toBeGreaterThan(
+      closed1.createdAt.getTime(),
+    );
+    expect(Date.now() - reopened1.createdAt.getTime()).toBeLessThan(
+      3 * 3_600_000,
+    );
+  });
+
   it("keeps each transition's from/to status", async () => {
     const { db } = createTestDatabase();
     await seedDemoBase(db, deps);

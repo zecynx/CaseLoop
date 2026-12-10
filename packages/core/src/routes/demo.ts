@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { demoSearch } from "../demo/fixtures";
 import { DEMO_RESET_CRON, isDemoMode } from "../demo/gate";
-import { demoLlmContent, type DemoLlmMessage } from "../demo/llm-fixture";
+import { demoLlmContent, demoLlmMessages } from "../demo/llm-fixture";
 import { seedDemoData } from "../demo/seed";
 import { type AppEnv, dbFor, services } from "../runtime/context";
 
@@ -42,18 +42,8 @@ demoRoutes.post("/llm/v1/chat/completions", async (c) => {
   } catch {
     return c.json({ error: "invalid_params" }, 400);
   }
-  const messages = (body as { messages?: unknown }).messages;
-  if (
-    !Array.isArray(messages) ||
-    messages.length === 0 ||
-    !messages.every(
-      (message) =>
-        message !== null &&
-        typeof message === "object" &&
-        typeof (message as { role?: unknown }).role === "string" &&
-        typeof (message as { content?: unknown }).content === "string",
-    )
-  ) {
+  const messages = demoLlmMessages(body);
+  if (messages === null) {
     return c.json({ error: "invalid_params" }, 400);
   }
   c.header("Cache-Control", "no-store");
@@ -66,7 +56,7 @@ demoRoutes.post("/llm/v1/chat/completions", async (c) => {
         index: 0,
         message: {
           role: "assistant",
-          content: demoLlmContent(messages as DemoLlmMessage[]),
+          content: demoLlmContent(messages),
         },
         finish_reason: "stop",
       },

@@ -1,5 +1,5 @@
 import { demoSearch } from "./fixtures";
-import { demoLlmContent, type DemoLlmMessage } from "./llm-fixture";
+import { demoLlmContent, demoLlmMessages } from "./llm-fixture";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -55,18 +55,8 @@ export function createDemoFetch(
       } catch {
         return json({ error: "invalid_params" }, 400);
       }
-      const messages = (body as { messages?: unknown }).messages;
-      if (
-        !Array.isArray(messages) ||
-        messages.length === 0 ||
-        !messages.every(
-          (message) =>
-            message !== null &&
-            typeof message === "object" &&
-            typeof (message as { role?: unknown }).role === "string" &&
-            typeof (message as { content?: unknown }).content === "string",
-        )
-      ) {
+      const messages = demoLlmMessages(body);
+      if (messages === null) {
         return json({ error: "invalid_params" }, 400);
       }
       return json({
@@ -78,7 +68,7 @@ export function createDemoFetch(
             index: 0,
             message: {
               role: "assistant",
-              content: demoLlmContent(messages as DemoLlmMessage[]),
+              content: demoLlmContent(messages),
             },
             finish_reason: "stop",
           },

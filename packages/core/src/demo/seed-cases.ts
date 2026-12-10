@@ -186,6 +186,56 @@ const TRANSITION_CHAINS: Record<CaseStatus, CaseStatus[]> = {
   ],
 };
 
+interface PlannedTransition {
+  from: CaseStatus | null;
+  to: CaseStatus;
+  at: Date;
+  reason: string;
+}
+
+/**
+ * One clock per case. Default transitions run at +2h, +3h, ... from creation;
+ * the two auto-return stories (#7 failed, #11 error) add a
+ * pending_regression -> fixing bounce; #1's reopen is recent so its recurrence
+ * hit can precede it.
+ */
+function transitionPlan(spec: DemoCaseSpec): PlannedTransition[] {
+  const base = caseBaseTime(spec);
+  const now = Date.now();
+  const chain = [...TRANSITION_CHAINS[spec.status]];
+  if (spec.id === "demo-case-07" || spec.id === "demo-case-11") {
+    chain.push("pending_regression", "fixing");
+  }
+
+  const plan: PlannedTransition[] = [];
+  let from: CaseStatus | null = "new";
+  let offset = 2;
+  for (const to of chain) {
+    let at = addHours(base, offset);
+    if (to === "closed") {
+      const pending = plan.find((transition) => transition.to === "pending_regression");
+      if (pending !== undefined) at = addHours(pending.at, 2);
+    }
+    if (to === "fixing") {
+      const pending = plan.find(
+        (transition) => transition.to === "pending_regression",
+      );
+      if (pending !== undefined) at = addHours(pending.at, 3);
+    }
+    plan.push({ from, to, at, reason: `demo ${from ?? "created"} -> ${to}` });
+    from = to;
+    offset += 1;
+  }
+
+  if (spec.id === "demo-case-01") {
+    const reopened = plan.find((transition) => transition.to === "reopened");
+    if (reopened !== undefined) {
+      reopened.at = new Date(now - 2 * 3_600_000);
+    }
+  }
+  return plan;
+}
+
 function normalize(products: DemoProduct[]): NormalizedItem[] {
   return products.map((product, index) => ({
     item_id: product.id,
@@ -272,6 +322,7 @@ async function runBatches(
 function snapshotPlan(spec: DemoCaseSpec): {
   items: NormalizedItem[];
   trigger: SnapshotTrigger;
+  at?: Date;
 }[] {
   const first = demoResultsFor(spec.query);
   switch (spec.id) {
@@ -279,6 +330,11 @@ function snapshotPlan(spec: DemoCaseSpec): {
       return [
         { items: [], trigger: "patrol" },
         { items: normalize(demoResultsFor("无线蓝牙耳机")), trigger: "manual" },
+        {
+          items: normalize(demoResultsFor("无线蓝牙耳机")),
+          trigger: "patrol",
+          at: new Date(Date.now() - 2 * 3_600_000 - 30 * 60_000),
+        },
       ];
     case "demo-case-02":
       return [
@@ -357,10 +413,24 @@ export async function seedDemoCases(
   const snapshotIdFor = (caseId: string, index: number) =>
     `demo-snap-${caseId.slice("demo-case-".length)}-${index + 1}`;
 
+  const transitionPlans = new Map<string, PlannedTransition[]>();
+  const attributionTimes = new Map<string, Date>();
+  const latestByCase = new Map<string, Date>(
+    DEMO_CASES.map((spec) => [spec.id, caseBaseTime(spec)]),
+  );
+  const touch = (caseId: string, at: Date) => {
+    const current = latestByCase.get(caseId);
+    if (current === undefined || at.getTime() > current.getTime()) {
+      latestByCase.set(caseId, at);
+    }
+  };
+
   for (const spec of DEMO_CASES) {
     const base = caseBaseTime(spec);
     const actor = actorFor(spec);
     const plans = snapshotPlan(spec);
+    const transitions = transitionPlan(spec);
+    transitionPlans.set(spec.id, transitions);
     const planSnapshots: {
       id: string;
       items: NormalizedItem[];
@@ -369,12 +439,14 @@ export async function seedDemoCases(
     }[] = [];
 
     plans.forEach((plan, index) => {
-      const at = addHours(base, index === 0 ? 1 : 5);
+      const at = plan.at ?? addHours(base, index === 0 ? 1 : 5);
       const id = snapshotIdFor(spec.id, index);
       const before = index === 0 ? [] : plans[index - 1].items;
       const summary =
         index === 0 ? null : diffSummary(before, plan.items);
       planSnapshots.push({ id, items: plan.items, trigger: plan.trigger, at });
+      touch(spec.id, at);
+      touch(spec.id, addMinutes(at, 5));
       snapshotBuilders.push((tx) =>
         tx.insert(snapshots).values({
           id,
@@ -404,6 +476,8 @@ export async function seedDemoCases(
         createdAt: base,
       }),
     );
+    touch(spec.id, base);
+    const evidenceAt = addMinutes(base, 30);
     eventBuilders.push((tx) =>
       tx.insert(caseEvents).values({
         id: `demo-evt-${spec.id}-evidence`,
@@ -417,32 +491,26 @@ export async function seedDemoCases(
           title: spec.title,
           description: spec.description,
         }),
-        createdAt: addMinutes(base, 30),
+        createdAt: evidenceAt,
       }),
     );
+    touch(spec.id, evidenceAt);
 
-    let fromStatus: CaseStatus = "new";
-    let transitionAt = addHours(base, 2);
-    for (const toStatus of TRANSITION_CHAINS[spec.status]) {
-      // Capture per-iteration values: the insert builder runs later, after
-      // the loop variables have advanced.
-      const previous = fromStatus;
-      const at = transitionAt;
+    transitions.forEach((transition, index) => {
       eventBuilders.push((tx) =>
         tx.insert(caseEvents).values({
-          id: `demo-evt-${spec.id}-to-${toStatus}`,
+          id: `demo-evt-${spec.id}-to-${index + 1}-${transition.to}`,
           caseId: spec.id,
           ...actor,
           kind: "transition",
-          fromStatus: previous,
-          toStatus,
-          payload: JSON.stringify({ reason: `demo ${previous} -> ${toStatus}` }),
-          createdAt: at,
+          fromStatus: transition.from,
+          toStatus: transition.to,
+          payload: JSON.stringify({ reason: transition.reason }),
+          createdAt: transition.at,
         }),
       );
-      fromStatus = toStatus;
-      transitionAt = addHours(transitionAt, 1);
-    }
+      touch(spec.id, transition.at);
+    });
 
     for (const [index, snapshot] of planSnapshots.entries()) {
       eventBuilders.push((tx) =>
@@ -463,34 +531,26 @@ export async function seedDemoCases(
       );
     }
 
-    const current = CURRENT_ATTRIBUTION[spec.id];
-    const latestAt = addHours(base, 9);
-
-    caseBuilders.push((tx) =>
-      tx.insert(cases).values({
-        id: spec.id,
-        tenantId: DEMO_TENANT_ID,
-        query: spec.query,
-        title: spec.title,
-        description: spec.description,
-        source: spec.source,
-        status: spec.status,
-        severity: spec.severity,
-        assigneeId:
-          spec.status === "fixing" || spec.status === "pending_regression"
-            ? DEMO_MEMBER_USER_ID
-            : null,
-        currentAttributionId: current ?? null,
-        variantId: spec.variantId ?? null,
-        variantKey: spec.variantKey ?? null,
-        recurrenceCount: spec.recurrenceCount ?? 0,
-        createdAt: base,
-        updatedAt: latestAt,
-      }),
-    );
   }
 
   for (const attr of ATTRIBUTIONS) {
+    const plan = transitionPlans.get(attr.caseId) ?? [];
+    const triagedAt = plan.find((transition) => transition.to === "triaged")?.at;
+    const attributedAt = plan.find(
+      (transition) => transition.to === "attributed",
+    )?.at;
+    const at =
+      attr.status === "confirmed"
+        ? addMinutes(attributedAt ?? triagedAt ?? caseBaseTime(
+            DEMO_CASES.find((spec) => spec.id === attr.caseId)!,
+          ), -15)
+        : addMinutes(
+            triagedAt ?? caseBaseTime(
+              DEMO_CASES.find((spec) => spec.id === attr.caseId)!,
+            ),
+            30,
+          );
+    attributionTimes.set(attr.id, at);
     eventBuilders.push((tx) =>
       tx.insert(caseEvents).values({
         id: `demo-evt-${attr.id}`,
@@ -506,9 +566,10 @@ export async function seedDemoCases(
           status: attr.status,
           hypothesis: attr.hypothesis,
         }),
-        createdAt: new Date(Date.now() - attr.ageHours * 3_600_000),
+        createdAt: at,
       }),
     );
+    touch(attr.caseId, at);
   }
 
   const regressionSpecs = [
@@ -566,9 +627,16 @@ export async function seedDemoCases(
 
   for (const run of regressionSpecs) {
     const snapshotsForCase = snapshotsFor(run.caseId);
-    const startedAt = new Date(Date.now() - run.ageHours * 3_600_000);
+    const plan = transitionPlans.get(run.caseId) ?? [];
+    const pendingAt = plan.find(
+      (transition) => transition.to === "pending_regression",
+    )?.at;
+    const startedAt = pendingAt
+      ? addHours(pendingAt, 1)
+      : new Date(Date.now() - 24 * 3_600_000);
     const finishedAt =
       run.status === "error" ? startedAt : addMinutes(startedAt, 8);
+    touch(run.caseId, finishedAt);
     regressionBuilders.push((tx) =>
       tx.insert(regressionRuns).values({
         id: run.id,
@@ -622,8 +690,17 @@ export async function seedDemoCases(
     { id: "demo-arun-04", caseId: "demo-case-11", status: "failed" as const, attr: null, ageHours: 150 },
   ];
   for (const run of attributionRunSpecs) {
-    const startedAt = new Date(Date.now() - run.ageHours * 3_600_000);
+    const plan = transitionPlans.get(run.caseId) ?? [];
+    const triagedAt = plan.find((transition) => transition.to === "triaged")?.at;
+    const attrAt = run.attr === null ? undefined : attributionTimes.get(run.attr);
+    const startedAt = addMinutes(
+      attrAt ?? triagedAt ?? caseBaseTime(
+        DEMO_CASES.find((spec) => spec.id === run.caseId)!,
+      ),
+      -3,
+    );
     const finishedAt = addMinutes(startedAt, 3);
+    touch(run.caseId, finishedAt);
     attributionRunBuilders.push((tx) =>
       tx.insert(attributionRuns).values({
         id: run.id,
@@ -643,6 +720,95 @@ export async function seedDemoCases(
         startedAt,
         finishedAt,
         createdAt: startedAt,
+      }),
+    );
+  }
+
+  const lastTransitionAt = (caseId: string, to: CaseStatus): Date | undefined => {
+    const plan = transitionPlans.get(caseId) ?? [];
+    return [...plan].reverse().find((transition) => transition.to === to)?.at;
+  };
+
+  // A few human notes make the hero timelines feel lived-in; each sits after
+  // the event it talks about.
+  const notes = [
+    {
+      caseId: "demo-case-02",
+      text: "已联系类目运营补充羊毛大衣的类目白名单。",
+      at: addHours(
+        lastTransitionAt("demo-case-02", "attributed") ??
+          caseBaseTime(DEMO_CASES[1]),
+        1,
+      ),
+    },
+    {
+      caseId: "demo-case-05",
+      text: "修复已上线，等待明天巡检回归确认。",
+      at: addHours(
+        lastTransitionAt("demo-case-05", "pending_regression") ??
+          caseBaseTime(DEMO_CASES[4]),
+        2,
+      ),
+    },
+    {
+      caseId: "demo-case-07",
+      text: "回归失败，已退回修复；正在排查类目混召。",
+      at: addMinutes(
+        lastTransitionAt("demo-case-07", "fixing") ??
+          caseBaseTime(DEMO_CASES[6]),
+        30,
+      ),
+    },
+    {
+      caseId: "demo-case-11",
+      text: "尺码归一化脚本已提交，等待重新抓取快照。",
+      at: addMinutes(
+        lastTransitionAt("demo-case-11", "fixing") ??
+          caseBaseTime(DEMO_CASES[10]),
+        30,
+      ),
+    },
+  ];
+  notes.forEach((note, index) => {
+    eventBuilders.push((tx) =>
+      tx.insert(caseEvents).values({
+        id: `demo-note-${index + 1}`,
+        caseId: note.caseId,
+        actorType: "user",
+        actorId: DEMO_ADMIN_USER_ID,
+        kind: "note",
+        fromStatus: null,
+        toStatus: null,
+        payload: JSON.stringify({ text: note.text }),
+        createdAt: note.at,
+      }),
+    );
+    touch(note.caseId, note.at);
+  });
+
+  for (const spec of DEMO_CASES) {
+    const base = caseBaseTime(spec);
+    const current = CURRENT_ATTRIBUTION[spec.id];
+    caseBuilders.push((tx) =>
+      tx.insert(cases).values({
+        id: spec.id,
+        tenantId: DEMO_TENANT_ID,
+        query: spec.query,
+        title: spec.title,
+        description: spec.description,
+        source: spec.source,
+        status: spec.status,
+        severity: spec.severity,
+        assigneeId:
+          spec.status === "fixing" || spec.status === "pending_regression"
+            ? DEMO_MEMBER_USER_ID
+            : null,
+        currentAttributionId: current ?? null,
+        variantId: spec.variantId ?? null,
+        variantKey: spec.variantKey ?? null,
+        recurrenceCount: spec.recurrenceCount ?? 0,
+        createdAt: base,
+        updatedAt: latestByCase.get(spec.id) ?? base,
       }),
     );
   }
@@ -668,39 +834,13 @@ export async function seedDemoCases(
             ]),
             status: attr.status,
             proposedBy: attr.proposedBy,
-            createdAt: new Date(Date.now() - attr.ageHours * 3_600_000),
+            createdAt: attributionTimes.get(attr.id) ?? new Date(),
           }),
     ),
   );
   await runBatches(db, snapshotBuilders);
   await runBatches(db, regressionBuilders);
   await runBatches(db, attributionRunBuilders);
-
-  // A few human notes make the hero timelines feel lived-in.
-  const notes = [
-    { caseId: "demo-case-02", text: "已联系类目运营补充羊毛大衣的类目白名单。" },
-    { caseId: "demo-case-05", text: "修复已上线，等待明天巡检回归确认。" },
-    { caseId: "demo-case-07", text: "回归失败，已退回修复；正在排查类目混召。" },
-    { caseId: "demo-case-11", text: "尺码归一化脚本已提交，等待重新抓取快照。" },
-  ];
-  await runBatches(
-    db,
-    notes.map(
-      (note, index) =>
-        (tx: DrizzleDb) =>
-          tx.insert(caseEvents).values({
-            id: `demo-note-${index + 1}`,
-            caseId: note.caseId,
-            actorType: "user",
-            actorId: DEMO_ADMIN_USER_ID,
-            kind: "note",
-            fromStatus: null,
-            toStatus: null,
-            payload: JSON.stringify({ text: note.text }),
-            createdAt: addHours(caseBaseTime(DEMO_CASES.find((c) => c.id === note.caseId)!), 10),
-          }),
-    ),
-  );
 }
 
 /** Snapshot ids for a case, ordered by creation; used by regression seeds. */

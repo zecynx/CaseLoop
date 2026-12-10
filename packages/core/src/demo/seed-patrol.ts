@@ -14,12 +14,25 @@ import {
   DEMO_PATROL_TASK_LONGTAIL_ID,
   DEMO_TENANT_ID,
 } from "./constants";
+import { DEMO_CASES } from "./fixtures";
 
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 const now = () => Date.now();
 
 function at(hoursAgo: number): Date {
   return new Date(now() - hoursAgo * HOUR);
+}
+
+/** Same per-case clock as seed-cases, so hits precede the case they open. */
+function caseBase(caseId: string): Date {
+  const spec = DEMO_CASES.find((entry) => entry.id === caseId);
+  if (spec === undefined) throw new Error(`missing demo case ${caseId}`);
+  return new Date(now() - Math.max(spec.ageDays * 24, 6) * HOUR);
+}
+
+function minutesBefore(date: Date, minutes: number): Date {
+  return new Date(date.getTime() - minutes * MINUTE);
 }
 
 function runStats(input: {
@@ -59,6 +72,16 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
     llmThreshold: 2,
     sampleSize: 10,
   });
+  const frozenCategoryRule = JSON.stringify({
+    ruleConfig: { ...coreRule, categoryConcentrationPct: 70 },
+    llmThreshold: 2,
+    sampleSize: 10,
+  });
+  const frozenLlmRule = JSON.stringify({
+    ruleConfig: {},
+    llmThreshold: 2,
+    sampleSize: 10,
+  });
 
   await db.unitOfWork((tx) => [
     tx.insert(patrolTasks).values({
@@ -73,10 +96,10 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
       llmJudge: true,
       sampleSize: 10,
       llmThreshold: 2,
-      lastRunAt: at(26),
+      lastRunAt: minutesBefore(new Date(now() - 2 * HOUR), 20),
       nextRunAt: new Date(now() + 24 * HOUR),
       createdAt: at(24 * 14),
-      updatedAt: at(26),
+      updatedAt: minutesBefore(new Date(now() - 2 * HOUR), 20),
     }),
     tx.insert(patrolTasks).values({
       id: DEMO_PATROL_TASK_LONGTAIL_ID,
@@ -97,38 +120,50 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
     }),
   ]);
 
+  const reopenAt = new Date(now() - 2 * HOUR);
+  const case10At = caseBase("demo-case-10");
+  const case5At = caseBase("demo-case-05");
+  const case7At = caseBase("demo-case-07");
+  const run04Start = minutesBefore(reopenAt, 35);
+  const run04Finish = minutesBefore(reopenAt, 20);
+
   const runs = [
     {
       id: "demo-run-01",
       taskId: DEMO_PATROL_TASK_CORE_ID,
       status: "completed" as const,
       stats: runStats({ queries: 3, hits: 1, casesCreated: 1 }),
-      startedAt: at(72),
-      finishedAt: at(71),
+      startedAt: minutesBefore(case10At, 20),
+      finishedAt: minutesBefore(case10At, 5),
     },
     {
       id: "demo-run-02",
       taskId: DEMO_PATROL_TASK_CORE_ID,
       status: "completed" as const,
       stats: runStats({ queries: 3, hits: 1, casesCreated: 1 }),
-      startedAt: at(48),
-      finishedAt: at(47),
+      startedAt: minutesBefore(case5At, 20),
+      finishedAt: minutesBefore(case5At, 5),
     },
     {
       id: "demo-run-03",
       taskId: DEMO_PATROL_TASK_CORE_ID,
       status: "completed" as const,
       stats: runStats({ queries: 3, hits: 1, casesCreated: 1 }),
-      startedAt: at(30),
-      finishedAt: at(29),
+      startedAt: minutesBefore(case7At, 20),
+      finishedAt: minutesBefore(case7At, 5),
     },
     {
       id: "demo-run-04",
       taskId: DEMO_PATROL_TASK_CORE_ID,
       status: "completed" as const,
-      stats: runStats({ queries: 3, hits: 2, casesCreated: 1, deduped: 1 }),
-      startedAt: at(26),
-      finishedAt: at(25),
+      stats: runStats({
+        queries: 3,
+        hits: 2,
+        casesCreated: 0,
+        reopened: 1,
+      }),
+      startedAt: run04Start,
+      finishedAt: run04Finish,
     },
     {
       id: "demo-run-05",
@@ -164,12 +199,14 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
   const hits = [
     {
       id: "demo-hit-01",
-      runId: "demo-run-01",
+      runId: "demo-run-04",
       query: "无线蓝牙耳机",
       rule: "zero_results",
       detail: JSON.stringify({ count: 0 }),
       caseId: "demo-case-01",
-      snapshotId: "demo-snap-01-1",
+      snapshotId: "demo-snap-01-3",
+      ruleConfig: frozenRule,
+      createdAt: minutesBefore(reopenAt, 25),
     },
     {
       id: "demo-hit-02",
@@ -178,7 +215,9 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
       rule: "result_count_drop",
       detail: JSON.stringify({ before: 6, after: 2, dropPct: 66 }),
       caseId: "demo-case-05",
-      snapshotId: "demo-snap-05-1",
+      snapshotId: null,
+      ruleConfig: frozenRule,
+      createdAt: minutesBefore(case5At, 10),
     },
     {
       id: "demo-hit-03",
@@ -187,30 +226,36 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
       rule: "category_concentration",
       detail: JSON.stringify({ category: "户外", concentrationPct: 83 }),
       caseId: "demo-case-07",
-      snapshotId: "demo-snap-07-1",
+      snapshotId: null,
+      ruleConfig: frozenCategoryRule,
+      createdAt: minutesBefore(case7At, 10),
     },
     {
       id: "demo-hit-04",
-      runId: "demo-run-04",
+      runId: "demo-run-01",
       query: "婴儿纸尿裤",
       rule: "zero_results",
       detail: JSON.stringify({ count: 0 }),
       caseId: "demo-case-10",
-      snapshotId: "demo-snap-10-1",
+      snapshotId: null,
+      ruleConfig: frozenRule,
+      createdAt: minutesBefore(case10At, 10),
     },
     {
       id: "demo-hit-05",
       runId: "demo-run-04",
       query: "儿童保温杯",
-      rule: "low_relevance",
+      rule: "llm_low_relevance",
       detail: JSON.stringify({ averageScore: 1.25, threshold: 2 }),
       caseId: null,
-      snapshotId: "demo-snap-03-1",
+      snapshotId: null,
+      ruleConfig: frozenLlmRule,
+      createdAt: minutesBefore(reopenAt, 22),
     },
   ];
 
   await db.unitOfWork((tx) =>
-    hits.map((hit, index) =>
+    hits.map((hit) =>
       tx.insert(patrolHits).values({
         id: hit.id,
         tenantId: DEMO_TENANT_ID,
@@ -221,8 +266,8 @@ export async function seedDemoPatrol(db: Database): Promise<void> {
         detail: hit.detail,
         caseId: hit.caseId,
         snapshotId: hit.snapshotId,
-        ruleConfig: frozenRule,
-        createdAt: at(72 - index * 12),
+        ruleConfig: hit.ruleConfig,
+        createdAt: hit.createdAt,
       }),
     ),
   );

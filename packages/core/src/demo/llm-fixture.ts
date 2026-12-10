@@ -3,6 +3,28 @@ export interface DemoLlmMessage {
   content: string;
 }
 
+/** Validates an OpenAI-style body and returns its messages, or null. */
+export function demoLlmMessages(body: unknown): DemoLlmMessage[] | null {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return null;
+  }
+  const messages = (body as { messages?: unknown }).messages;
+  if (
+    !Array.isArray(messages) ||
+    messages.length === 0 ||
+    !messages.every(
+      (message) =>
+        message !== null &&
+        typeof message === "object" &&
+        typeof (message as { role?: unknown }).role === "string" &&
+        typeof (message as { content?: unknown }).content === "string",
+    )
+  ) {
+    return null;
+  }
+  return messages as DemoLlmMessage[];
+}
+
 function fencedJson(content: string): unknown {
   const match = content.match(/```json\s*([\s\S]*?)```/);
   const raw = match?.[1]?.trim() ?? content.trim();
