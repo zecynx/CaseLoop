@@ -334,13 +334,16 @@ export async function seedDemoCases(
   db: Database,
   _deps: DemoSeedDeps,
 ): Promise<void> {
-  const caseIds = DEMO_CASES.map((spec) => spec.id);
+  const demoTenantCaseIds = db
+    .select({ id: cases.id })
+    .from(cases)
+    .where(eq(cases.tenantId, DEMO_TENANT_ID));
 
   await db.unitOfWork((tx) => [
     tx.delete(attributionRuns).where(eq(attributionRuns.tenantId, DEMO_TENANT_ID)),
     tx.delete(regressionRuns).where(eq(regressionRuns.tenantId, DEMO_TENANT_ID)),
-    tx.delete(attributions).where(inArray(attributions.caseId, caseIds)),
-    tx.delete(caseEvents).where(inArray(caseEvents.caseId, caseIds)),
+    tx.delete(attributions).where(inArray(attributions.caseId, demoTenantCaseIds)),
+    tx.delete(caseEvents).where(inArray(caseEvents.caseId, demoTenantCaseIds)),
     tx.delete(snapshots).where(eq(snapshots.tenantId, DEMO_TENANT_ID)),
     tx.delete(cases).where(eq(cases.tenantId, DEMO_TENANT_ID)),
   ]);

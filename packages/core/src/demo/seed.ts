@@ -20,7 +20,6 @@ import {
   trustPolicies,
 } from "../db/schema";
 import { DEMO_TENANT_ID } from "./constants";
-import { DEMO_CASES } from "./fixtures";
 import { seedDemoBase, type DemoSeedDeps } from "./seed-base";
 import { seedDemoCases } from "./seed-cases";
 import { seedDemoAudit, seedDemoPatrol } from "./seed-patrol";
@@ -31,7 +30,12 @@ import { seedDemoAudit, seedDemoPatrol } from "./seed-patrol";
  * valid across a reset because user ids never change.
  */
 export async function wipeDemoTenant(db: Database): Promise<void> {
-  const caseIds = DEMO_CASES.map((spec) => spec.id);
+  // Include visitor-created cases, not just the fixed seed ids: their
+  // timeline/attribution rows must be removed before `cases` (FK).
+  const demoTenantCaseIds = db
+    .select({ id: cases.id })
+    .from(cases)
+    .where(eq(cases.tenantId, DEMO_TENANT_ID));
   await db.unitOfWork((tx) => [
     tx.delete(auditLogs).where(eq(auditLogs.tenantId, DEMO_TENANT_ID)),
     tx.delete(regressionRuns).where(eq(regressionRuns.tenantId, DEMO_TENANT_ID)),
@@ -40,8 +44,8 @@ export async function wipeDemoTenant(db: Database): Promise<void> {
     tx.delete(patrolTasks).where(eq(patrolTasks.tenantId, DEMO_TENANT_ID)),
     tx.delete(patrolQueries).where(eq(patrolQueries.tenantId, DEMO_TENANT_ID)),
     tx.delete(attributionRuns).where(eq(attributionRuns.tenantId, DEMO_TENANT_ID)),
-    tx.delete(attributions).where(inArray(attributions.caseId, caseIds)),
-    tx.delete(caseEvents).where(inArray(caseEvents.caseId, caseIds)),
+    tx.delete(attributions).where(inArray(attributions.caseId, demoTenantCaseIds)),
+    tx.delete(caseEvents).where(inArray(caseEvents.caseId, demoTenantCaseIds)),
     tx.delete(snapshots).where(eq(snapshots.tenantId, DEMO_TENANT_ID)),
     tx.delete(cases).where(eq(cases.tenantId, DEMO_TENANT_ID)),
     tx.delete(playbooks).where(eq(playbooks.tenantId, DEMO_TENANT_ID)),

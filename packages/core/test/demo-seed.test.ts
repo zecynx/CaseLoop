@@ -3,12 +3,14 @@ import { createDemoPasswordHasher } from "../src/auth/password-hasher";
 import { seedDemoData } from "../src/demo/seed";
 import {
   auditLogs,
+  caseEvents,
   cases,
   patrolHits,
   patrolQueries,
   patrolRuns,
   patrolTasks,
 } from "../src/db/schema";
+import { DEMO_TENANT_ID } from "../src/demo/constants";
 import { createTestDatabase } from "./support/sqlite";
 
 const deps = {
@@ -52,5 +54,35 @@ describe("seedDemoData", () => {
     expect(hits.filter((h) => h.caseId !== null)).toHaveLength(4);
     expect(hits.filter((h) => h.caseId === null)).toHaveLength(1);
     expect(hits.filter((h) => h.snapshotId !== null).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("wipes visitor-created cases and their timeline rows", async () => {
+    const { db } = createTestDatabase();
+    await seedDemoData(db, deps);
+    const visitorId = crypto.randomUUID();
+    await db.insert(cases).values({
+      id: visitorId,
+      tenantId: DEMO_TENANT_ID,
+      query: "访客现场新增 case",
+      source: "manual",
+      status: "new",
+      severity: "low",
+    });
+    await db.insert(caseEvents).values({
+      id: crypto.randomUUID(),
+      caseId: visitorId,
+      actorType: "user",
+      actorId: null,
+      kind: "transition",
+      fromStatus: null,
+      toStatus: "new",
+      payload: null,
+      createdAt: new Date(),
+    });
+
+    await seedDemoData(db, deps);
+    expect(await db.select().from(cases)).toHaveLength(12);
+    const remaining = await db.select().from(caseEvents);
+    expect(remaining.some((event) => event.caseId === visitorId)).toBe(false);
   });
 });
