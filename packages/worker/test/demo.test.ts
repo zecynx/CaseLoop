@@ -1,0 +1,70 @@
+import { applyD1Migrations, env, type D1Migration } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { selectPasswordHasher } from "@caseloop/core/auth/password-hasher";
+import { DEMO_ADMIN_EMAIL, DEMO_PASSWORD } from "@caseloop/core/demo/constants";
+import { seedDemoData } from "@caseloop/core/demo/seed";
+import { createDb } from "../src/adapters/cloudflare/db";
+import { passwordHasher } from "../src/adapters/cloudflare/passwords";
+import type { Env } from "../src/env";
+import { app } from "../src/index";
+
+const KEY = "11".repeat(32);
+const testEnv = env as unknown as Env;
+const DEMO_ENV = {
+  ...env,
+  DEMO_MODE: "true",
+  DEMO_RESET_TOKEN: "test-token",
+  DEMO_BASE_URL: "https://example.com",
+  CREDENTIAL_KEY: KEY,
+} as Env;
+
+beforeAll(async () => {
+  await applyD1Migrations(
+    testEnv.DB,
+    testEnv.TEST_MIGRATIONS as unknown as D1Migration[],
+  );
+  await seedDemoData(createDb(DEMO_ENV), {
+    passwords: selectPasswordHasher(true, passwordHasher),
+    credentialKey: KEY,
+    baseUrl: "https://example.com",
+  });
+});
+
+describe("demo worker routes", () => {
+  it("logs in with PBKDF2 and guards config actions", async () => {
+    const login = await app.request(
+      "https://example.com/api/auth/login",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: DEMO_ADMIN_EMAIL, password: DEMO_PASSWORD }),
+      },
+      DEMO_ENV,
+    );
+    expect(login.status).toBe(200);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+
+    const blocked = await app.request(
+      "https://example.com/api/actions/member.invite",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ email: "x@example.com", role: "viewer" }),
+      },
+      DEMO_ENV,
+    );
+    expect(blocked.status).toBe(403);
+    expect(await blocked.json()).toEqual({ error: "demo_guarded" });
+
+    const allowed = await app.request(
+      "https://example.com/api/actions/case.create",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({ query: "演示新 case" }),
+      },
+      DEMO_ENV,
+    );
+    expect(allowed.status).toBe(200);
+  });
+});

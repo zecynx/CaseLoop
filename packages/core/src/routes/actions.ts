@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { dispatchAction, listActions } from "../actions";
+import { DEMO_ACCOUNT_IDS, DEMO_GUARDED_ACTIONS } from "../demo/constants";
+import { isDemoMode } from "../demo/gate";
 import { ActionError } from "../errors";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope } from "../middleware/tenant";
@@ -70,6 +72,16 @@ actionRoutes.post("/:name", requireAuth, tenantScope, async (c) => {
   const actor = c.get("actor");
   if (actor === undefined) {
     return c.json({ error: "unauthorized" }, 401);
+  }
+
+  const actionName = c.req.param("name");
+  if (
+    isDemoMode(services(c).config) &&
+    actor.userId !== null &&
+    DEMO_ACCOUNT_IDS.has(actor.userId) &&
+    DEMO_GUARDED_ACTIONS.has(actionName)
+  ) {
+    return c.json({ error: "demo_guarded" }, 403);
   }
 
   try {
