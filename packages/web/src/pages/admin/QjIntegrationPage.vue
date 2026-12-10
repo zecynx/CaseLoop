@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { apiAction } from "../../api/actions";
 import { ApiError } from "../../api/client";
 import type { QjIntegration, QjJudgingMode } from "../../api/types";
+import { useDemoStore } from "../../stores/demo";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiCard from "../../ui/UiCard.vue";
@@ -22,6 +23,7 @@ const KNOWN_ERRORS = new Set([
 ]);
 
 const { t } = useI18n();
+const demo = useDemoStore();
 
 const config = ref<QjIntegration | null>(null);
 const loading = ref(false);
@@ -183,7 +185,7 @@ onMounted(loadConfig);
           {{ t("page.qjIntegration.reload") }}
         </UiButton>
         <UiButton
-          v-if="isConfigured"
+          v-if="isConfigured && !demo.demo"
           variant="danger"
           :disabled="deleting"
           @click="remove"
@@ -340,7 +342,7 @@ onMounted(loadConfig);
         </p>
 
         <div class="qj-form__actions">
-          <UiButton type="submit" :disabled="submitting">
+          <UiButton v-if="!demo.demo" type="submit" :disabled="submitting">
             {{
               submitting
                 ? t("page.qjIntegration.form.saving")

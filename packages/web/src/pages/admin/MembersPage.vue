@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, api } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
+import { useDemoStore } from "../../stores/demo";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
@@ -37,6 +38,7 @@ interface Secret {
 }
 
 const { t, locale } = useI18n();
+const demo = useDemoStore();
 const auth = useAuthStore();
 
 const currentUserId = computed(() => auth.user?.id ?? null);
@@ -281,7 +283,9 @@ onMounted(loadMembers);
         <UiButton variant="secondary" :disabled="loading" @click="loadMembers">
           {{ t("page.members.reload") }}
         </UiButton>
-        <UiButton @click="openInvite">{{ t("page.members.invite") }}</UiButton>
+        <UiButton v-if="!demo.demo" @click="openInvite">
+          {{ t("page.members.invite") }}
+        </UiButton>
       </div>
     </header>
 
@@ -312,6 +316,7 @@ onMounted(loadMembers);
       <template #cell-actions="{ row }">
         <div class="row-actions">
           <UiButton
+            v-if="!demo.demo"
             variant="secondary"
             :disabled="busyId === row.id"
             @click="openRename(row)"
@@ -319,6 +324,7 @@ onMounted(loadMembers);
             {{ t("page.members.rename") }}
           </UiButton>
           <UiButton
+            v-if="!demo.demo"
             variant="secondary"
             :disabled="busyId === row.id"
             @click="resetPassword(row)"
@@ -326,6 +332,7 @@ onMounted(loadMembers);
             {{ t("page.members.resetPassword") }}
           </UiButton>
           <UiButton
+            v-if="!demo.demo"
             variant="danger"
             :disabled="
               busyId === row.id ||

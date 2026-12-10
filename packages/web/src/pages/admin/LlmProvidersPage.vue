@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { apiAction } from "../../api/actions";
 import { ApiError } from "../../api/client";
+import { useDemoStore } from "../../stores/demo";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiInput from "../../ui/UiInput.vue";
@@ -45,6 +46,7 @@ const KNOWN_ERRORS = new Set([
 ]);
 
 const { t } = useI18n();
+const demo = useDemoStore();
 
 const providers = ref<LlmProvider[]>([]);
 const loading = ref(false);
@@ -262,7 +264,9 @@ onMounted(loadProviders);
         <UiButton variant="secondary" :disabled="loading" @click="loadProviders">
           {{ t("page.llmProviders.reload") }}
         </UiButton>
-        <UiButton @click="openCreate">{{ t("page.llmProviders.create") }}</UiButton>
+        <UiButton v-if="!demo.demo" @click="openCreate">
+          {{ t("page.llmProviders.create") }}
+        </UiButton>
       </div>
     </header>
 
@@ -315,7 +319,7 @@ onMounted(loadProviders);
       </template>
       <template #cell-actions="{ row }">
         <div class="row-actions">
-          <UiButton variant="secondary" @click="openEdit(row)">
+          <UiButton v-if="!demo.demo" variant="secondary" @click="openEdit(row)">
             {{ t("page.llmProviders.edit") }}
           </UiButton>
           <UiButton
@@ -330,6 +334,7 @@ onMounted(loadProviders);
             }}
           </UiButton>
           <UiButton
+            v-if="!demo.demo"
             variant="danger"
             :disabled="deletingId !== null"
             @click="deleteProvider(row)"

@@ -24,6 +24,10 @@ export default {
       member: "成员",
       viewer: "只读成员",
     },
+    demo: {
+      banner: "演示环境 · 数据每日 03:47（UTC）重置 · 配置类写操作已禁用",
+      back: "返回介绍页",
+    },
     userMenu: "用户菜单",
     logout: "退出登录",
   },

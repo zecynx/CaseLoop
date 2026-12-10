@@ -5,6 +5,7 @@ import { RouterLink } from "vue-router";
 import { apiAction } from "../api/actions";
 import { ApiError } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import { useDemoStore } from "../stores/demo";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiCard from "../ui/UiCard.vue";
@@ -94,6 +95,7 @@ const KNOWN_ERRORS = new Set([
 ]);
 
 const { t, locale } = useI18n();
+const demo = useDemoStore();
 const auth = useAuthStore();
 
 const canMutate = computed(
@@ -636,7 +638,7 @@ onMounted(loadAll);
         <UiButton variant="secondary" :disabled="loading" @click="loadAll">
           {{ t("page.patrol.reload") }}
         </UiButton>
-        <UiButton v-if="canMutate" @click="openCreate">
+        <UiButton v-if="canMutate && !demo.demo" @click="openCreate">
           {{ t("page.patrol.createTask") }}
         </UiButton>
       </div>
@@ -688,7 +690,11 @@ onMounted(loadAll);
         </button>
       </div>
 
-      <form v-if="canMutate" class="query-form" @submit.prevent="addQuery">
+      <form
+        v-if="canMutate && !demo.demo"
+        class="query-form"
+        @submit.prevent="addQuery"
+      >
         <div class="field">
           <label for="patrol-query-input">
             {{ t("page.patrol.queries.query") }}
@@ -753,7 +759,7 @@ onMounted(loadAll);
         </template>
         <template #cell-actions="{ row }">
           <UiButton
-            v-if="canMutate"
+            v-if="canMutate && !demo.demo"
             variant="danger"
             :disabled="deletingQueryId !== null"
             @click="deleteQuery(row as unknown as PatrolQuery)"
@@ -837,12 +843,14 @@ onMounted(loadAll);
               }}
             </UiButton>
             <UiButton
+              v-if="!demo.demo"
               variant="secondary"
               @click="openEdit(row as unknown as PatrolTask)"
             >
               {{ t("page.patrol.tasks.edit") }}
             </UiButton>
             <UiButton
+              v-if="!demo.demo"
               variant="danger"
               :disabled="deletingTaskId !== null"
               @click="deleteTask(row as unknown as PatrolTask)"

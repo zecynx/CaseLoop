@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { apiAction } from "../../api/actions";
 import { ApiError } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
+import { useDemoStore } from "../../stores/demo";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiTable from "../../ui/UiTable.vue";
@@ -27,6 +28,7 @@ const KNOWN_ERRORS = new Set([
 ]);
 
 const { t } = useI18n();
+const demo = useDemoStore();
 const auth = useAuthStore();
 
 const canEdit = computed(() => auth.role === "tenant_admin");
@@ -145,7 +147,7 @@ onMounted(loadTrust);
         <select
           class="ui-select trust-select"
           :value="row.trust"
-          :disabled="!canEdit || loading || busyAction !== null"
+          :disabled="demo.demo || !canEdit || loading || busyAction !== null"
           :aria-label="t('page.trust.setFor', { action: row.action })"
           @change="updateTrust(row as TrustRow, $event)"
         >

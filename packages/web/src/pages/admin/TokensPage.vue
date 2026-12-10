@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, api } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
+import { useDemoStore } from "../../stores/demo";
 import UiBadge from "../../ui/UiBadge.vue";
 import UiButton from "../../ui/UiButton.vue";
 import UiCard from "../../ui/UiCard.vue";
@@ -38,6 +39,7 @@ interface Secret {
 }
 
 const { t, locale } = useI18n();
+const demo = useDemoStore();
 const auth = useAuthStore();
 
 const tokens = ref<TokenSummary[]>([]);
@@ -229,7 +231,7 @@ onMounted(loadTokens);
       </div>
     </header>
 
-    <UiCard :title="t('page.tokens.createTitle')">
+    <UiCard v-if="!demo.demo" :title="t('page.tokens.createTitle')">
       <form class="create-form" @submit.prevent="createToken">
         <div class="field">
           <label for="token-name">{{ t("page.tokens.form.name") }}</label>
@@ -315,6 +317,7 @@ onMounted(loadTokens);
       </template>
       <template #cell-actions="{ row }">
         <UiButton
+          v-if="!demo.demo"
           variant="danger"
           :disabled="busyId === row.id || row.revokedAt !== null"
           @click="revokeToken(row)"

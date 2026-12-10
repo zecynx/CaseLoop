@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRouter } from "vue-router";
 import { useTheme } from "../ui/theme/vue";
 import ThemeToggle from "../ui/theme/ThemeToggle.vue";
 import { useAuthStore, type Role } from "../stores/auth";
+import { useDemoStore } from "../stores/demo";
 import UiBadge from "../ui/UiBadge.vue";
 import UiButton from "../ui/UiButton.vue";
 import UiCard from "../ui/UiCard.vue";
@@ -79,10 +80,15 @@ const NAV_ITEMS: NavItem[] = [
 const { t } = useI18n();
 const router = useRouter();
 const auth = useAuthStore();
+const demoStore = useDemoStore();
 const { isDark } = useTheme();
 const themeLabel = computed(() =>
   isDark.value ? t("theme.toLight") : t("theme.toDark"),
 );
+
+onMounted(() => {
+  void demoStore.load();
+});
 
 const navItems = computed(() => {
   const role = auth.role;
@@ -124,6 +130,10 @@ async function logout() {
         </UiButton>
       </div>
     </header>
+    <div v-if="demoStore.demo" class="demo-banner" role="status">
+      <span>{{ t("layout.demo.banner") }}</span>
+      <RouterLink to="/">{{ t("layout.demo.back") }}</RouterLink>
+    </div>
     <div class="app-body">
       <aside class="app-sidebar">
         <nav class="app-nav" :aria-label="t('layout.nav.title')">
@@ -202,6 +212,25 @@ async function logout() {
 .user-menu__tenant {
   color: var(--fg-muted);
   font-size: 0.75rem;
+}
+
+.demo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.55rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--warning-soft);
+  color: var(--warning-on-tint);
+  font-size: 0.8rem;
+}
+
+.demo-banner a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .app-body {
