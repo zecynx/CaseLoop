@@ -4,7 +4,14 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；A2.0 结束时动作总数为 53。A2.1 把 Hono 路由与运行时服务迁入 core，新增 Node 22 + SQLite 自部署运行时（持久化 `queue_jobs` 队列、进程内 cron 调度器、静态托管）、根级 Dockerfile、`cl` 命令行客户端与 Docker CI smoke，并新增 case variant 标签（`variantId` / `variantKey`，create/webhook 透传、`case.list` 过滤）与按 variant 聚合的 `case.statsByVariant`；当前动作总数为 54。Cloudflare Worker 保留为官方 demo/可选部署。当前没有在线 demo，按下方「快速开始」用 Docker 或源码自部署。
+> **当前进度（M6）**：M1 的 monorepo 脚手架、以命令层为中心的领域建模、多租户认证、Bearer API token、成员管理与审计日志已就绪；M2 新增 case 台账与 7 状态的状态机、结构化归因、搜索连接器（REST / Elasticsearch / Solr preset，凭据加密）、快照捕获/对比/保留，以及由动作注册表生成的 stdio MCP server；M3 新增被动上报通道（Web 上报页 + `POST /api/webhooks/report`）、队列驱动的补全 Agent（自动重放 query 抓取快照）、租户级 trust 策略执行与 API token scopes；M4 新增巡检引擎（dispatcher cron + `case-patrol` 队列 + 分层 query 池）、规则与可选 LLM 相关性判定、`/patrol` 巡检管理页和 `/admin/llm-providers` LLM Provider 配置页；M5 新增归因 Agent（case 进入 `triaged` 自动投递 `case-attribution` 队列，按租户 playbook 收集快照/差异/query 特征/历史证据，由 `purpose=attribution` 的 LLM 产出结构化归因提案）、归因动作与详情页归因卡片；M6 新增回归验证 Agent（`pending_regression` 自动投递 `case-regression`，巡检来源规则重放、人工来源 LLM diff，失败自动退回 `fixing`）、复发检测（已关闭 case 被同规则再次命中自动 reopen 并计数）、可选的 QueryJudge 互通（租户级加密配置 + 建轮/导入/启动/延迟轮询/指标写回）、5 个新动作（`regression.run` / `regression.list` / `qjsIntegration.set` / `qjsIntegration.get` / `qjsIntegration.delete`）、详情页回归卡片与 `/admin/qj-integration` 设置页。A2.0 新增 `/v1` 正式 API（`/api` 冻结别名）、共享 `@caseloop/api-client`、首页 Dashboard、`case.summary` / `case.export` / `patrolRun.list` / `member.update` 四个动作、成员自助查看 token 与巡检 run 历史；A2.0 结束时动作总数为 53。A2.1 把 Hono 路由与运行时服务迁入 core，新增 Node 22 + SQLite 自部署运行时（持久化 `queue_jobs` 队列、进程内 cron 调度器、静态托管）、根级 Dockerfile、`cl` 命令行客户端与 Docker CI smoke，并新增 case variant 标签（`variantId` / `variantKey`，create/webhook 透传、`case.list` 过滤）与按 variant 聚合的 `case.statsByVariant`；当前动作总数为 54。Cloudflare Worker 是官方在线演示与可选部署。在线演示：<https://caseloop.wangzixin1113.workers.dev>。自部署见下方「快速开始」。
+
+## 在线演示
+
+- 地址：<https://caseloop.wangzixin1113.workers.dev>
+- 一键体验：落地页选择「管理员视角」或「运营视角」；也可手动登录 `demo-admin@caseloop.dev` / `demo-member@caseloop.dev`，密码均为 `demo2026`
+- 演示数据每日 03:47（UTC）自动重置；配置类写操作被 `demo_guarded` 拦截
+- 演示搜索与 LLM 是固定样例（仅 demo 实例），不接真实外部服务
 
 ## 产品定位
 
@@ -185,6 +192,34 @@ pnpm --filter web dev   # http://localhost:5173，/api 代理到 8787
 `wrangler dev` 会同时模拟 `case-enrich`、`case-patrol`、`case-attribution` 与 `case-regression` 队列，补全、巡检、归因与回归消息都由本地消费者异步处理，不需要额外启动进程。cron 在本地不会自动触发：巡检可在 `/patrol` 点「立即运行」（`patrolTask.run`），或用下方「巡检引擎」中的本地 scheduled 调用手动触发 dispatcher。首次打开会跳转到 `/setup`：**首个注册用户自动成为该租户的 `tenant_admin`**，此后公开注册关闭，新成员由管理员在「成员」页邀请。
 
 > **M2 只新增一个 secret：`CREDENTIAL_KEY`**。它用于 AES-256-GCM 加密连接器凭据（存储格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，12 字节随机 IV），必须是 32 字节密钥：64 位 hex（`openssl rand -hex 32`）或 44 位 base64（`openssl rand -base64 32`）均可。本地开发写入 `.dev.vars`（模板见 `packages/worker/.dev.vars.example`），生产用 `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY`。key 缺失或畸形时，连接器凭据相关操作（创建/更新/测试、快照捕获，以及已有连接器的列表）一律返回 `503 encryption_not_configured`（fail-closed）；key 材料不会出现在日志或 API 响应中。M1 没有 secret。M3 新增 `CASE_ENRICH` 队列 binding；M4 新增 `CASE_PATROL` 队列 binding、`AI` binding 与 `*/5 * * * *` cron trigger；M5 新增 `CASE_ATTRIBUTION` 队列 binding；M6 新增 `CASE_REGRESSION` 队列 binding。M4–M6 都没有新增 secret（LLM provider 的 apiKey 与 QueryJudge token 复用 `CREDENTIAL_KEY` 加密）。
+
+### 官方 demo 实例（维护者）
+
+官方演示由 `packages/worker/wrangler.toml` 的 `[env.demo]` 环境块定义，和自部署共用同一套 core 代码：
+
+- Worker：`caseloop`，地址 `https://caseloop.wangzixin1113.workers.dev`。
+- D1：`caseloop-db`；KV：`caseloop-SESSIONS`；队列：`case-enrich` / `case-patrol` / `case-attribution` / `case-regression`。
+- `[env.demo.vars]` 固定 `DEMO_MODE = "true"` 与 `DEMO_BASE_URL`；cron 为 `23 * * * *`、`*/5 * * * *` 与每日 `47 3 * * *`（demo 重置）。
+- 演示账号：`demo-admin@caseloop.dev`（tenant_admin）与 `demo-member@caseloop.dev`（member），密码 `demo2026`。演示模式使用 PBKDF2-SHA256/1,000 次哈希，以适配 Workers Free 的 CPU 预算；真实/自部署实例继续使用 Argon2id。
+- 写守卫：演示账号的成员/令牌/连接器/LLM/QJ/Trust/Playbook/巡检配置写入返回 `403 demo_guarded`；case 工作流、巡检立即运行、归因确认/拒绝、回归重跑保持可用。
+- 演示搜索（`/api/demo/search`）与演示 LLM（`/api/demo/llm/v1/chat/completions`）是固定样例，仅在 demo 实例存在，不访问外部服务。
+
+首次部署：
+
+```bash
+pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY --env demo
+pnpm --filter worker exec wrangler secret put DEMO_RESET_TOKEN --env demo
+DEMO_RESET_TOKEN=<same-token> pnpm --filter worker run deploy:demo
+```
+
+手动重置：
+
+```bash
+curl -X POST https://caseloop.wangzixin1113.workers.dev/api/demo/reset \
+  -H "Authorization: Bearer $DEMO_RESET_TOKEN"
+```
+
+顶层 `wrangler deploy` 是自部署模板，不要在 demo 账号上执行；demo 只用 `deploy:demo`。重置只清业务表，租户/用户/成员保留，已登录会话不会失效；每日 03:47 UTC 自动重置。
 
 ## Case 台账与状态机
 
