@@ -12,7 +12,7 @@ const router = useRouter();
   <main class="forbidden-page">
     <UiCard class="forbidden-card" :title="t('page.403.title')">
       <p class="forbidden-description">{{ t("page.403.description") }}</p>
-      <UiButton @click="router.push('/')">{{ t("page.403.backHome") }}</UiButton>
+      <UiButton @click="router.push('/dashboard')">{{ t("page.403.backHome") }}</UiButton>
     </UiCard>
   </main>
 </template>

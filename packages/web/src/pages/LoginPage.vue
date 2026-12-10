@@ -33,7 +33,7 @@ const redirect = computed(() => {
     value.startsWith("/") &&
     !value.startsWith("//")
     ? value
-    : "/";
+    : "/dashboard";
 });
 
 const canSubmit = computed(

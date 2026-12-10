@@ -16,6 +16,7 @@ import CaseDetailPage from "./pages/CaseDetailPage.vue";
 import CasesPage from "./pages/CasesPage.vue";
 import DashboardPage from "./pages/DashboardPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
+import LandingPage from "./pages/LandingPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import PatrolPage from "./pages/PatrolPage.vue";
 import ReportPage from "./pages/ReportPage.vue";
@@ -25,12 +26,17 @@ import { useAuthStore } from "./stores/auth";
 export const routes = [
   {
     path: "/",
+    name: "landing",
+    component: LandingPage,
+  },
+  {
+    path: "/",
     name: "home",
     component: AppLayout,
     // Route records are static so AppLayout's nav computed can resolve them.
     children: [
       {
-        path: "",
+        path: "dashboard",
         name: "dashboard",
         component: DashboardPage,
       },
@@ -96,7 +102,7 @@ export const routes = [
   { path: "/403", name: "forbidden", component: ForbiddenPage },
 ];
 
-const PUBLIC_PATHS = new Set(["/login", "/setup"]);
+const PUBLIC_PATHS = new Set(["/", "/login", "/setup"]);
 
 export async function requireAuthGuard(
   to: RouteLocationNormalized,

@@ -18,7 +18,7 @@ interface NavItem {
 // UX-only filtering: the worker still enforces every permission.
 const NAV_ITEMS: NavItem[] = [
   {
-    to: "/",
+    to: "/dashboard",
     labelKey: "layout.nav.home",
     roles: ["tenant_admin", "member", "viewer"],
   },
@@ -105,7 +105,7 @@ async function logout() {
 <template>
   <div class="app-shell">
     <header class="app-header">
-      <RouterLink class="brand" to="/">{{ t("layout.appName") }}</RouterLink>
+      <RouterLink class="brand" to="/dashboard">{{ t("layout.appName") }}</RouterLink>
       <div
         class="user-menu"
         role="group"

@@ -49,7 +49,7 @@ async function submit() {
       email: email.value.trim(),
       password: password.value,
     });
-    await router.push("/");
+    await router.push("/dashboard");
   } catch (error) {
     errorKey.value =
       error instanceof ApiError && REGISTER_ERRORS.has(error.code)
