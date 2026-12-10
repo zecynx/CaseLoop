@@ -703,16 +703,19 @@ pnpm --filter worker run deploy
 | Cron Trigger | `*/5 * * * *` | 巡检 dispatcher（扫描到期 `patrol_tasks` 并入队） | `wrangler.toml` 的 `[triggers]`，部署时自动注册 |
 | Secret | `CREDENTIAL_KEY` | AES-256-GCM 加密连接器凭据与 LLM provider apiKey | `pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY` |
 
-### CI 自动部署
+### CI 自动部署（官方 demo）
 
 `.github/workflows/ci.yml` 的 `deploy` job 在以下条件同时满足时运行：
 
-- 推送的是 **tag**（如 `v0.1.0`），普通分支 push / PR 不部署；
+- 推送的是 **`v*` tag**（如 `v0.1.0`），普通分支 push / PR 不部署；
 - 仓库配置了 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。缺失时 job 会打印提示并跳过部署，不会让 CI 变红。
+- 可选配置 `DEMO_RESET_TOKEN`（GitHub secret）：部署成功后调用 `/api/demo/reset` 重新灌种子；未配置时依赖每日 03:47 UTC 的 demo 重置 cron。
 
-部署 job 复用 `packages/worker/scripts/deploy.sh`，因此同样保证远程迁移在 `wrangler deploy` 之前执行，且只有 `test` / `build-web` 均通过后才会运行。
+部署 job 复用 `packages/worker/scripts/deploy-demo.sh`，顺序为远程 D1 migrations `--env demo` → build web → `wrangler deploy --env demo`，且只有 `test` / `build-web` 均通过后才会运行。它只更新官方 demo，不会更新任何人的自部署实例；自部署仍用 `deploy.sh` 手动执行。
 
-> 首次带 tag 自动部署前，需先手动创建 `case-enrich`、`case-patrol`、`case-attribution` 与 `case-regression` 四个队列（`pnpm --filter worker exec wrangler queues create case-enrich`、`... case-patrol`、`... case-attribution`、`... case-regression`）；`deploy.sh` 只做迁移、构建与发布，不会创建队列。cron trigger 与 `AI` binding 由 `wrangler deploy` 应用，不需要手动创建。
+> Cloudflare 侧的 Worker secrets（`CREDENTIAL_KEY`、`DEMO_RESET_TOKEN`）仍需按上文用 `wrangler secret put --env demo` 设置；CI 的 `DEMO_RESET_TOKEN` 是 GitHub Actions secret，用来调用重置端点，和 Worker secret 不是同一份配置。
+>
+> 首次带 tag 自动部署前，需先手动创建 `case-enrich`、`case-patrol`、`case-attribution` 与 `case-regression` 四个队列（`pnpm --filter worker exec wrangler queues create case-enrich`、`... case-patrol`、`... case-attribution`、`... case-regression`）；`deploy-demo.sh` 只做迁移、构建与发布，不会创建队列。cron trigger 与 `AI` binding 由 `wrangler deploy --env demo` 应用，不需要手动创建。
 
 发版示例：
 
